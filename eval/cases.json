@@ -1,0 +1,97 @@
+[
+  {
+    "name": "api credentials (the request that failed for 24 messages)",
+    "map": "api_client.py (60 lines): APIClient\npostman_examples.py (75 lines): example_get, example_post, example_put, example_delete",
+    "turns": [],
+    "text": "This is the post request to get the API key: https://auth.acme.test/ta/rest/v2/companies/!4421/oauth2/token Here are the auth stuff: Content-Type - application/x-www-form-urlencoded client_id - c1d2-e3f4-a5b6 client_secret - Qw8ZxT5nLp2R grant_type - client_credentials",
+    "contains": ["https://auth.acme.test/ta/rest/v2/companies/!4421/oauth2/token", "c1d2-e3f4-a5b6", "Qw8ZxT5nLp2R", "client_credentials"],
+    "filesAny": ["postman_examples.py", "api_client.py"],
+    "question": false
+  },
+  {
+    "name": "\"yes proceed\" must carry values from the earlier message",
+    "map": "api_client.py (60 lines): APIClient\npostman_examples.py (75 lines): example_get, example_post, example_put, example_delete",
+    "turns": [
+      { "user": "This is the post request to get the API key: https://auth.acme.test/ta/rest/v2/companies/!4421/oauth2/token client_id - c1d2-e3f4-a5b6 client_secret - Qw8ZxT5nLp2R grant_type - client_credentials", "reply": "postman_examples.py still uses placeholder values. I will update it with these details." }
+    ],
+    "text": "yes proceed",
+    "contains": ["https://auth.acme.test/ta/rest/v2/companies/!4421/oauth2/token", "c1d2-e3f4-a5b6", "Qw8ZxT5nLp2R"],
+    "filesAny": ["postman_examples.py"],
+    "question": false
+  },
+  {
+    "name": "\"run it\" resolves to the right file",
+    "map": "clean_desktop.py (48 lines): clean_desktop, main",
+    "turns": [
+      { "user": "I need a py script to clean my desktop up", "reply": "Created clean_desktop.py, which moves files from the desktop into folders by type." }
+    ],
+    "text": "run it in terminal",
+    "contains": ["clean_desktop.py"],
+    "stepsMatch": "run|python",
+    "question": false
+  },
+  {
+    "name": "new script in an empty project",
+    "map": "(the project folder is empty)",
+    "turns": [],
+    "text": "I need a py script to clean my desktop up",
+    "filesMatch": "\\.py$",
+    "notContains": ["py script/"],
+    "question": false
+  },
+  {
+    "name": "theme change points at where colours are defined",
+    "map": "app/layout.tsx (16 lines): RootLayout\napp/tokens.css (8 lines): 6 CSS variables (--color-bg, --color-surface, --color-text, --color-muted, --color-accent, …)\napp/variables.css (1 lines): 3 CSS variables (--radius, --space, --max-width)\napp/globals.css (3 lines)\napp/typography.css (1 lines)\napp/motion.css (1 lines)\napp/mobile.css (1 lines)\napp/v4.css (1 lines)\napp/v5.css (1 lines)\napp/v6.css (1 lines)",
+    "turns": [],
+    "text": "Can we please change this site theme to a nice white",
+    "filesAny": ["app/tokens.css"],
+    "question": false
+  },
+  {
+    "name": "specific edit with exact wording",
+    "map": "index.html (5 lines)\nstyles.css (2 lines)\nsrc/app.js (8 lines): countLabel",
+    "turns": [],
+    "text": "add a function totalLabel(list) to src/app.js that returns the text \"Total: \" followed by the number of items, and show it in the page title",
+    "contains": ["totalLabel", "Total: ", "src/app.js"],
+    "filesAny": ["src/app.js"],
+    "question": false
+  },
+  {
+    "name": "follow-up edit names the right file",
+    "map": "index.html (5 lines)\nstyles.css (2 lines)\nsrc/app.js (8 lines): countLabel, totalLabel",
+    "turns": [
+      { "user": "add a function totalLabel(list) to src/app.js", "reply": "Added totalLabel to src/app.js and used it for the page title." }
+    ],
+    "text": "Now also change the heading colour to dark blue",
+    "filesAny": ["styles.css"],
+    "question": false
+  },
+  {
+    "name": "API call plus \"run it\" keeps the URL and includes running",
+    "map": "api_client.py (60 lines): APIClient\npostman_examples.py (75 lines): example_get, example_post, example_put, example_delete",
+    "turns": [
+      { "user": "set the token URL and credentials", "reply": "Updated api_client.py and postman_examples.py with the token URL and credentials." }
+    ],
+    "text": "Can you now run in a terminal for me to see if we can get any results: Here is an example to pull a list of employee's: https://secure.acme.test/ta/rest/v2/companies/!4421/employees Authorization - bearer API TOKEN Content-Type - application/json",
+    "contains": ["https://secure.acme.test/ta/rest/v2/companies/!4421/employees"],
+    "stepsMatch": "run|python",
+    "question": false
+  },
+  {
+    "name": "\"install python\" becomes an install step, not a re-run",
+    "map": "postman_examples.py (75 lines)",
+    "turns": [
+      { "user": "run it in terminal", "reply": "The command failed: Python was not found." }
+    ],
+    "text": "install python",
+    "stepsMatch": "winget|install",
+    "question": false
+  },
+  {
+    "name": "truly ambiguous request gets one question",
+    "map": "(the project folder is empty)",
+    "turns": [],
+    "text": "fix it",
+    "question": true
+  }
+]

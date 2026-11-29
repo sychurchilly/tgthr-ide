@@ -1,0 +1,366 @@
+'use strict';
+/* global $, api, el, notice, cleanError, hasFolder, saveUi, updateMeter, openSettings, closeSettings, field, mirrorOf */
+
+// Cloud models: connecting providers, choosing between local and cloud, the first-run setup,
+// the always-visible cloud marker, and exact usage figures.
+
+let cloudInfo = null;   // what the main process knows: hardware, providers, settings
+let chatMode = 'local'; // 'local' or 'cloud' for this project (only a real choice on capable machines)
+const modelCache = {};  // provider id -> model list, for this run
+
+const gbOf = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
+const activeProvider = () => (cloudInfo ? cloudInfo.providers.find((p) => p.active) : null);
+const effectiveMode = () => (cloudInfo && cloudInfo.localReady && chatMode !== 'cloud' ? 'local' : 'cloud');
+
+async function refreshCloudInfo() {
+  try { cloudInfo = await api.settingsGet(); } catch { /* keep the last known state */ }
+  return cloudInfo;
+}
+
+// ---------- which models answer: the switch and the cloud marker ----------
+
+function syncMode() {
+  if (!cloudInfo) return;
+  const sel = $('mode');
+  sel.hidden = !cloudInfo.localReady; // a choice only exists where local models are set up
+  sel.value = effectiveMode();
+  const cloud = effectiveMode() === 'cloud';
+  document.body.classList.toggle('mode-cloud', cloud);
+  const badge = $('cloud-badge');
+  const p = activeProvider();
+  const ready = !!(p && p.model);
+  badge.hidden = !cloud;
+  badge.textContent = ready ? `Cloud · ${p.name} · ${p.model}` : 'Cloud · not connected (click to set up)';
+  badge.classList.toggle('warn', !ready);
+  badge.title = ready
+    ? `Your messages, and the parts of your code the assistant reads, are sent to ${p.name}. Click to change provider or model.`
+    : 'No cloud provider is connected. Click to connect one.';
+  const empty = document.querySelector('#chat-empty .muted');
+  if (empty) {
+    empty.textContent = cloud
+      ? 'A cloud model reads your message and does the work. You watch the edits being written into your project, and can undo any of them.'
+      : 'The orchestrator turns your message into a clear prompt, and the coder carries it out. You watch the edits being written into your project, and can undo any of them.';
+  }
+  if (!cloud) $('spend').hidden = true;
+}
+
+// Asked once before the first cloud request, and whenever nothing is connected.
+async function cloudGate() {
+  if (effectiveMode() !== 'cloud') return true;
+  const p = activeProvider();
+  if (!p || !p.model) {
+    notice('No cloud model is connected yet. Connect a provider and choose a model in Settings.');
+    openSettings();
+    return false;
+  }
+  if (!cloudInfo.settings.cloudNoticeSeen) {
+    const ok = window.confirm(`You are about to use a cloud model.\n\nYour messages, and the parts of your code the assistant reads, will be sent to ${p.name}. Their terms and pricing apply, and your account there is charged for what you use.\n\nContinue?`);
+    if (!ok) return false;
+    cloudInfo = await api.settingsSet({ cloudNoticeSeen: true });
+  }
+  return true;
+}
+
+// ---------- usage: exact tokens, and cost only when the provider reports it ----------
+
+const fmt = (n) => Math.round(n || 0).toLocaleString();
+
+function updateSpend(total) {
+  const box = $('spend');
+  if (!total || !total.requests || effectiveMode() !== 'cloud') { box.hidden = true; return; }
+  box.hidden = false;
+  const p = activeProvider();
+  const allCosted = total.costRequests === total.requests;
+  box.textContent = `${fmt(total.input)} in · ${fmt(total.output)} out${allCosted ? ` · $${total.cost.toFixed(4)}` : ''}`;
+  box.title = [
+    `This chat so far: ${fmt(total.requests)} request${total.requests === 1 ? '' : 's'}.`,
+    `Tokens read: ${fmt(total.input)}${total.cacheRead ? ` (of which ${fmt(total.cacheRead)} were cached)` : ''}. Tokens written: ${fmt(total.output)}.`,
+    'These token counts are the figures the provider returned.',
+    allCosted
+      ? `Cost: $${total.cost.toFixed(4)}, as reported by the provider for each request.`
+      : `${p ? p.name : 'This provider'} does not report what each request cost, so no cost is shown. Check your account on their site for charges.`,
+  ].join('\n');
+}
+
+// ---------- provider cards (used in Settings and in the first-run setup) ----------
+
+function fillModels(select, p, list) {
+  select.textContent = '';
+  const blank = el('option', null, list.length ? 'Choose a model…' : 'No models found');
+  blank.value = '';
+  select.append(blank);
+  for (const m of list) {
+    const o = el('option', null, m.name && m.name !== m.id ? `${m.name}  (${m.id})` : m.id);
+    o.value = m.id;
+    select.append(o);
+  }
+  select.value = list.some((m) => m.id === p.model) ? p.model : '';
+}
+
+function providerCard(p, rerender) {
+  const card = el('div', `pcard${p.active ? ' active' : ''}`);
+  const msg = el('div', 'pmsg');
+  const say = (text, bad) => { msg.textContent = text || ''; msg.classList.toggle('bad', !!bad); };
+  const run = async (fn) => { try { await fn(); } catch (e) { say(cleanError(e), true); } };
+
+  const head = el('label', 'phead');
+  const use = el('input');
+  use.type = 'radio'; use.name = 'cloud-provider'; use.checked = p.active;
+  use.onchange = () => run(async () => { cloudInfo = await api.settingsSet({ provider: p.id }); rerender(); syncMode(); });
+  head.append(use, el('span', 'pname', p.name), el('span', `pstate${p.hasKey ? ' ok' : ''}`, p.hasKey ? 'Connected' : p.keyOptional ? 'Key optional' : 'Not connected'));
+  card.append(head, el('div', 'shint', p.note));
+
+  if (p.id === 'custom') {
+    const addr = el('input');
+    addr.type = 'text'; addr.spellcheck = false; addr.placeholder = 'https://example.com/v1';
+    addr.value = cloudInfo.settings.customBaseUrl || '';
+    addr.onchange = () => run(async () => { cloudInfo = await api.settingsSet({ customBaseUrl: addr.value }); delete modelCache.custom; rerender(); });
+    const row = el('div', 'prow');
+    row.append(el('span', 'plabel', 'Address'), addr);
+    card.append(row);
+  }
+
+  const keyRow = el('div', 'prow');
+  const key = el('input');
+  key.type = 'password'; key.autocomplete = 'off'; key.spellcheck = false;
+  key.placeholder = p.hasKey ? 'A key is saved. Paste a new one to replace it.' : p.keyOptional ? 'API key (leave empty if the service needs none)' : 'Paste your API key';
+  const save = el('button', 'ghost', 'Save key');
+  save.onclick = () => run(async () => {
+    if (!key.value.trim()) return say('Paste a key first.', true);
+    const r = await api.cloudSetKey(p.id, key.value);
+    key.value = '';
+    cloudInfo = r.info;
+    delete modelCache[p.id];
+    if (!cloudInfo.settings.provider) cloudInfo = await api.settingsSet({ provider: p.id });
+    rerender();
+    syncMode();
+    if (!r.saved) notice('This computer has no secure storage for keys, so the key is kept only until you close Spark.');
+  });
+  key.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
+  keyRow.append(el('span', 'plabel', 'Key'), key, save);
+  card.append(keyRow);
+
+  const links = el('div', 'prow plinks');
+  if (p.signIn) {
+    const b = el('button', 'primary', p.hasKey ? 'Sign in again' : 'Sign in');
+    b.title = `Opens ${p.name} in your browser. After you approve, Spark is connected: no key to copy.`;
+    b.onclick = () => run(async () => {
+      b.disabled = true;
+      say('Waiting for you to approve in your browser…');
+      try {
+        const r = await api.cloudSignIn(p.id);
+        cloudInfo = r.info;
+        delete modelCache[p.id];
+        if (!cloudInfo.settings.provider) cloudInfo = await api.settingsSet({ provider: p.id });
+        rerender();
+        syncMode();
+      } finally { b.disabled = false; }
+    });
+    links.append(b);
+  }
+  if (p.keyUrl) {
+    const b = el('button', 'ghost', 'Get a key');
+    b.title = `Opens ${p.keyUrl} in your browser`;
+    b.onclick = () => run(() => api.openExternal(p.keyUrl));
+    links.append(b);
+  }
+  if (p.hasKey) {
+    const b = el('button', 'ghost', 'Remove key');
+    b.onclick = () => run(async () => {
+      if (!window.confirm(`Remove the saved ${p.name} key from this computer?`)) return;
+      cloudInfo = await api.cloudRemoveKey(p.id);
+      delete modelCache[p.id];
+      rerender();
+      syncMode();
+    });
+    links.append(b);
+  }
+  if (links.childElementCount) card.append(links);
+
+  if (p.hasKey || (p.keyOptional && (p.id !== 'custom' || cloudInfo.settings.customBaseUrl))) {
+    const row = el('div', 'prow');
+    const select = el('select');
+    const reload = el('button', 'ghost', 'Refresh');
+    reload.title = 'Fetch the current list of models from the provider';
+    const load = (force) => run(async () => {
+      if (force) delete modelCache[p.id];
+      if (!modelCache[p.id]) {
+        say('Loading models…');
+        modelCache[p.id] = await api.cloudModels(p.id);
+        say('');
+      }
+      fillModels(select, p, modelCache[p.id]);
+      // Claude: start on the recommended model rather than an empty choice.
+      if (!p.model && p.id === 'anthropic' && modelCache[p.id].some((m) => m.id === 'claude-opus-5-5')) {
+        select.value = 'claude-opus-5-5';
+        select.onchange();
+      }
+    });
+    select.onchange = () => run(async () => {
+      if (!select.value) return;
+      cloudInfo = await api.cloudSetModel(p.id, select.value);
+      p.model = select.value;
+      syncMode();
+    });
+    reload.onclick = () => load(true);
+    fillModels(select, p, modelCache[p.id] || (p.model ? [{ id: p.model, name: p.model }] : []));
+    row.append(el('span', 'plabel', 'Model'), select, reload);
+    card.append(row);
+    load(false);
+  }
+  card.append(msg);
+  return card;
+}
+
+function renderProviders(container) {
+  const draw = () => {
+    container.textContent = '';
+    if (!cloudInfo.secureStorage) container.append(el('div', 'shint bad', 'This computer has no secure storage for keys. Keys you enter are kept only until you close Spark.'));
+    for (const p of cloudInfo.providers) container.append(providerCard(p, draw));
+  };
+  draw();
+}
+
+// The "Models" part of the Settings screen.
+function renderModelSettings(box) {
+  box.append(el('div', 'ssection', 'Local models'));
+  const hw = `This computer has about ${cloudInfo.hardware.gb} GB of GPU memory (${cloudInfo.hardware.source}). The local models need ${cloudInfo.localNeedsGB} GB.`;
+  if (cloudInfo.canRunLocal) {
+    const c = el('input');
+    c.type = 'checkbox'; c.checked = !!cloudInfo.settings.localModels;
+    c.onchange = async () => {
+      cloudInfo = await api.settingsSet({ localModels: c.checked, ...(c.checked ? { localAutocomplete: true } : {}) });
+      syncMode();
+      if (c.checked) notice(`Local models turned on. If they are not downloaded yet, use the Download button at the top of this panel (${gbOf(cloudInfo.localDownloadBytes)}).`);
+    };
+    box.append(field('Run AI models on this computer', hw, c));
+  } else {
+    box.append(el('div', 'shint', `${hw} So the full local models are not available here; use a cloud provider below.`));
+  }
+  if (cloudInfo.canRunAutocomplete) {
+    const c = el('input');
+    c.type = 'checkbox'; c.checked = !!cloudInfo.settings.localAutocomplete;
+    c.onchange = async () => { cloudInfo = await api.settingsSet({ localAutocomplete: c.checked }); };
+    box.append(field('Local autocomplete', `A small model for suggestions as you type. Runs on this computer and never uses the cloud (${gbOf(cloudInfo.autocompleteBytes)} download).`, c));
+  }
+  box.append(el('div', 'ssection', 'Cloud providers'));
+  box.append(el('div', 'shint', 'Connect one or more, then pick which to use. In cloud mode your messages and the code the assistant reads are sent to that provider, and your account there is charged.'));
+  const list = el('div', 'plist');
+  box.append(list);
+  renderProviders(list);
+  const again = el('button', 'ghost', 'Run setup again');
+  again.onclick = () => { closeSettings(); showWizard(); };
+  box.append(field('First-run setup', 'Check this computer again and choose how to run models.', again));
+}
+
+// ---------- first-run setup ----------
+
+function closeWizard() { $('wizard').hidden = true; }
+
+function showWizard(step = 'check') {
+  const box = $('wizard-box');
+  box.textContent = '';
+  const h = (text) => box.append(el('div', 'wtitle', text));
+  const p = (text, cls) => box.append(el('p', cls || null, text));
+  const actions = el('div', 'wactions');
+  const button = (label, cls, fn) => { const b = el('button', cls, label); b.onclick = fn; actions.append(b); return b; };
+  const finish = async () => { cloudInfo = await api.settingsSet({ setupDone: true }); closeWizard(); syncMode(); };
+  const hw = cloudInfo.hardware;
+
+  if (step === 'check') {
+    h('Welcome to Spark');
+    p('Spark can run AI models on your own computer, or use models from a cloud provider. First, a check of what this computer can do.');
+    const result = el('div', `wcheck ${cloudInfo.canRunLocal ? 'ok' : 'warn'}`);
+    result.append(el('div', 'wcheck-title', cloudInfo.canRunLocal ? 'This computer can run the local models' : 'This computer cannot run the local models'));
+    result.append(el('div', null, `Found about ${hw.gb} GB of GPU memory (${hw.source}). The local models need about ${cloudInfo.localNeedsGB} GB.`));
+    box.append(result);
+    if (cloudInfo.canRunLocal) {
+      p(`Local models keep everything on this computer and cost nothing to use, but need a ${gbOf(cloudInfo.localDownloadBytes)} download. Cloud models need an account with a provider. You can use both and switch per chat.`);
+      button('Use cloud models', 'ghost', () => showWizard('cloud'));
+      button(`Download local models (${gbOf(cloudInfo.localDownloadBytes)})`, 'primary', async () => {
+        cloudInfo = await api.settingsSet({ localModels: true, localAutocomplete: true });
+        setTimeout(() => api.serversDownload(), 2500); // once the model list has been swapped in
+        showWizard('local');
+      });
+    } else {
+      p('Spark will work as a normal code editor. To use the AI assistant, connect a cloud provider: your messages and the code it reads are then sent to that provider, and your account there is charged for what you use.', 'muted');
+      if (cloudInfo.canRunAutocomplete) {
+        const row = el('label', 'wopt');
+        const c = el('input');
+        c.type = 'checkbox'; c.id = 'wiz-ac';
+        row.append(c, el('span', null, `Also install local autocomplete: suggestions as you type, run on this computer (${gbOf(cloudInfo.autocompleteBytes)} download)`));
+        box.append(row);
+      }
+      const applyAc = async () => {
+        const c = document.getElementById('wiz-ac');
+        if (c && c.checked) {
+          cloudInfo = await api.settingsSet({ localAutocomplete: true });
+          setTimeout(() => api.serversDownload(), 2500);
+        }
+      };
+      button('Skip: just use the editor', 'ghost', async () => { await applyAc(); await finish(); });
+      button('Connect a cloud provider', 'primary', async () => { await applyAc(); showWizard('cloud'); });
+    }
+  } else if (step === 'local') {
+    h('Downloading the local models');
+    p('The download has started and continues in the background. Progress is shown at the top of the Assistant panel, and it resumes if interrupted. The assistant is ready when the dots in the bottom bar turn green.');
+    p('You can also connect a cloud provider now, to use while the download runs or for harder tasks.', 'muted');
+    button('Connect a cloud provider too', 'ghost', () => showWizard('cloud'));
+    button('Finish', 'primary', finish);
+  } else {
+    h('Connect a cloud provider');
+    p('Pick a provider, connect it, and choose a model. You can change this any time in Settings.');
+    const list = el('div', 'plist');
+    box.append(list);
+    renderProviders(list);
+    button('Back', 'ghost', () => showWizard('check'));
+    button('Finish', 'primary', finish);
+  }
+  box.append(actions);
+  $('wizard').hidden = false;
+}
+
+// ---------- wiring ----------
+
+async function initCloud() {
+  await refreshCloudInfo();
+  if (!cloudInfo) return;
+
+  $('mode').onchange = () => { chatMode = $('mode').value === 'cloud' ? 'cloud' : 'local'; syncMode(); saveUi(); };
+  $('cloud-badge').onclick = () => openSettings();
+  syncMode();
+
+  // The context meter also carries this chat's usage totals.
+  const baseMeter = updateMeter;
+  window.updateMeter = function meterAndSpend(info) { baseMeter(info); updateSpend(info && info.spend); };
+  api.onAgentEvent((e) => { if (e.type === 'usage') updateSpend(e.total); });
+
+  // Hide status-bar entries for local models that are not in use on this computer.
+  const showLocalDots = async () => {
+    let snap;
+    try { snap = await api.serversGet(); } catch { return; }
+    $('dot-orchestrator').parentElement.hidden = !snap.models.orchestrator;
+    $('dot-coder').parentElement.hidden = !snap.models.coder;
+    $('ac-toggle').hidden = !snap.models.autocomplete;
+  };
+  api.onServersStatus(() => { showLocalDots(); refreshCloudInfo().then(syncMode); });
+  showLocalDots();
+
+  // New version notice.
+  const showUpdate = (u) => {
+    const b = $('update-btn');
+    if (!u) { b.hidden = true; return; }
+    b.hidden = false;
+    b.textContent = `Update available: ${u.version}`;
+    b.title = 'Open the download page for the new version';
+    b.onclick = () => api.openExternal(u.url).catch((e) => notice(cleanError(e), 'error'));
+  };
+  api.onUpdate(showUpdate);
+  showUpdate(cloudInfo.update);
+
+  if (!cloudInfo.settings.setupDone) showWizard();
+}
+
+Object.assign(window.__ui, {
+  showWizard, closeWizard, syncMode, effectiveMode, getCloud: () => cloudInfo, setChatMode: (m) => { chatMode = m; syncMode(); },
+});

@@ -1,0 +1,801 @@
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
+const { Workspace } = require('./workspace');
+const { Agent, health, complete, inlineEdit, friendlyError, configure: configureAgent, RULES_FILES } = require('./agent');
+const { TIERS, LOCAL_NEEDS_GB, LOCAL_CONTEXT_TOKENS, AUTOCOMPLETE, canRunLocal, canRunAutocomplete, modelsFor, totalBytes } = require('./tiers');
+const { PROVIDERS, baseUrlOf, listModels } = require('./providers');
+const { Secrets } = require('./secrets');
+const http = require('http');
+const { detectGpuMemory, gitStatus } = require('./platform');
+const { ModelServers } = require('./servers');
+const { Sensors } = require('./sensors');
+const { chatToMarkdown } = require('./chatlog');
+
+let win = null;
+let ws = null;
+let agent = null;
+let servers = null;
+let hardware = { gb: 0, source: 'not checked yet' };
+let secrets = null;
+let updateInfo = null;
+const modelMeta = {}; // provider id -> { model id: context size }
+let sensors = null;
+let session = null; // { transcript: [], ui: {} } for the open folder
+let saveTimer = null;
+let approvalSeq = 0;
+let inlineAbort = null;
+
+const RULES_TEMPLATE = `# Project rules for Spark
+
+Everything in this file is given to the AI on every request. Keep it short.
+
+## About this project
+<!-- One or two sentences: what it is, the framework, the language. -->
+
+## Conventions
+<!-- For example: use TypeScript, 2-space indentation, no new dependencies without asking. -->
+
+## Check command
+<!-- A command the coder should run after editing, for example: npm run build -->
+`;
+const approvals = new Map();
+const briefWaits = new Map();
+
+// ---------- terminal ----------
+
+let pty = null;
+try { pty = require('node-pty'); } catch (err) { console.error('Terminal backend failed to load:', err.message); }
+
+let term = null;
+function killTerm() {
+  const p = term;
+  term = null;
+  try { p?.kill(); } catch { /* already gone */ }
+}
+function startTerm(cols, rows) {
+  if (!pty) throw new Error('The terminal component could not be loaded.');
+  killTerm();
+  const onWindows = process.platform === 'win32';
+  const p = pty.spawn(onWindows ? 'powershell.exe' : (process.env.SHELL || '/bin/zsh'), onWindows ? ['-NoLogo'] : ['-l'], {
+    name: 'xterm-256color',
+    cols: Math.max(2, cols | 0) || 80,
+    rows: Math.max(1, rows | 0) || 24,
+    cwd: ws ? ws.root : app.getPath('home'),
+    env: process.env,
+  });
+  term = p;
+  p.onData((d) => { if (term === p) toWindow('term:data', d); });
+  p.onExit(() => { if (term === p) { term = null; toWindow('term:exit'); } });
+}
+
+// ---------- app state (last folder, window size) ----------
+
+const userDir = (...parts) => path.join(app.getPath('userData'), ...parts);
+const loadState = () => { try { return JSON.parse(fs.readFileSync(userDir('state.json'), 'utf8')); } catch { return {}; } };
+function saveState(patch) {
+  try { fs.writeFileSync(userDir('state.json'), JSON.stringify({ ...loadState(), ...patch })); } catch { /* not critical */ }
+}
+
+// ---------- app-wide settings and the model tier ----------
+
+const DEFAULT_SETTINGS = {
+  theme: 'dark', fontSize: 13, warmAt: 85, hotAt: 95,
+  localModels: false,        // run the full local model set (only offered on capable machines)
+  localAutocomplete: false,  // run the small local autocomplete model
+  provider: '',              // the cloud provider in use
+  models: {},                // provider id -> chosen model id
+  modelContext: {},          // "provider/model" -> context size in tokens, when the provider reports it
+  customBaseUrl: '',
+  cloudNoticeSeen: false,
+};
+
+function getSettings() {
+  const st = loadState();
+  const s = { ...DEFAULT_SETTINGS, ...(st.settings || {}) };
+  if (s.setupDone === undefined) {
+    // No setup flag at all means an install from before the setup screen existed (a new install
+    // writes the flag on its very first start). Keep it working the way it did.
+    s.setupDone = true;
+    if (canRunLocal(hardware.gb)) { s.localModels = true; s.localAutocomplete = true; }
+  }
+  return s;
+}
+
+const localReady = () => getSettings().localModels && canRunLocal(hardware.gb);
+const serverModels = () => { const s = getSettings(); return modelsFor({ gpuGB: hardware.gb, localModels: s.localModels, localAutocomplete: s.localAutocomplete }); };
+
+// The cloud model to use, with its key. Throws a plain-language error if something is not set up.
+function cloudBackend() {
+  const s = getSettings();
+  const p = PROVIDERS[s.provider];
+  if (!p) throw new Error('No cloud provider is connected yet. Open Settings and connect one.');
+  const apiKey = secrets.get(s.provider);
+  if (!apiKey && !p.keyOptional) throw new Error(`${p.name} has no key saved. Open Settings to add one.`);
+  const model = (s.models || {})[s.provider];
+  if (!model) throw new Error(`Choose a ${p.name} model in Settings first.`);
+  const baseUrl = p.kind === 'anthropic' ? '' : baseUrlOf(s.provider, s.customBaseUrl);
+  if (p.kind !== 'anthropic' && !baseUrl) throw new Error('Enter the address of the custom service in Settings.');
+  return { provider: s.provider, name: p.name, kind: p.kind, baseUrl, apiKey, model, contextTokens: (s.modelContext || {})[`${s.provider}/${model}`] || 128000 };
+}
+
+// null means "use the local models".
+function backendFor(mode) {
+  if (mode === 'cloud' || !localReady()) return cloudBackend();
+  return null;
+}
+
+const settingsInfo = () => {
+  const s = getSettings();
+  return {
+    settings: s,
+    hardware: { gb: Math.round(hardware.gb * 10) / 10, source: hardware.source },
+    localNeedsGB: LOCAL_NEEDS_GB,
+    canRunLocal: canRunLocal(hardware.gb),
+    canRunAutocomplete: canRunAutocomplete(hardware.gb),
+    localDownloadBytes: totalBytes(TIERS.large.models),
+    autocompleteBytes: AUTOCOMPLETE.bytes,
+    localReady: localReady(),
+    secureStorage: secrets ? secrets.secure() : false,
+    providers: Object.entries(PROVIDERS).map(([id, p]) => ({
+      id, name: p.name, note: p.note || '', keyUrl: p.keyUrl || '', signIn: !!p.signIn, keyOptional: !!p.keyOptional,
+      reportsCost: !!p.reportsCost, hasKey: secrets ? secrets.has(id) : false, model: (s.models || {})[id] || '', active: s.provider === id,
+    })),
+    update: updateInfo,
+    version: app.getVersion(),
+    platform: process.platform,
+  };
+};
+
+// ----- sign in with OpenRouter (their official flow for desktop apps) -----
+// The browser opens OpenRouter; after the user approves, OpenRouter sends a one-time code to a
+// page served by this app on this computer, and the app exchanges the code for a key.
+function signInOpenRouter() {
+  const b64url = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const verifier = b64url(crypto.randomBytes(48));
+  const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
+  const state = b64url(crypto.randomBytes(16));
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const finish = (err, value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      setTimeout(() => server.close(), 500);
+      if (err) reject(err); else resolve(value);
+    };
+    const page = (title, text) => `<!doctype html><meta charset="utf-8"><title>Spark</title><body style="font-family:system-ui;background:#0d0e10;color:#e4e6eb;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center"><h2>${title}</h2><p style="color:#8b919c">${text}</p></div></body>`;
+    const server = http.createServer(async (req, res) => {
+      const url = new URL(req.url, 'http://localhost');
+      if (url.pathname !== '/callback') { res.writeHead(404); res.end(); return; }
+      const code = url.searchParams.get('code');
+      if (!code || url.searchParams.get('state') !== state) {
+        res.writeHead(400, { 'Content-Type': 'text/html' });
+        res.end(page('Sign-in did not complete', 'Go back to Spark and try again.'));
+        return finish(new Error('The sign-in was cancelled or did not match this request.'));
+      }
+      try {
+        const r = await fetch('https://openrouter.ai/api/v1/auth/keys', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: 'S256' }),
+          signal: AbortSignal.timeout(20000),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.key) throw new Error(`OpenRouter did not issue a key (${r.status}).`);
+        const saved = secrets.set('openrouter', j.key);
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(page('Signed in', 'You can close this tab and go back to Spark.'));
+        finish(null, { saved });
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'text/html' });
+        res.end(page('Sign-in failed', 'Go back to Spark and try again.'));
+        finish(err);
+      }
+    });
+    const timer = setTimeout(() => finish(new Error('Sign-in timed out after five minutes.')), 5 * 60 * 1000);
+    server.on('error', (err) => finish(err));
+    server.listen(0, 'localhost', () => {
+      const callback = `http://localhost:${server.address().port}/callback`;
+      const url = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(callback)}&code_challenge=${challenge}&code_challenge_method=S256&state=${state}`;
+      shell.openExternal(url).catch((err) => finish(err));
+    });
+  });
+}
+
+// ----- new versions: look at the project's releases page, and tell the user if there is one -----
+const repoSlug = () => { try { return String(require('./package.json').repository || '').replace(/^github:/, ''); } catch { return ''; } };
+function isNewer(a, b) {
+  const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
+  return false;
+}
+async function checkForUpdate() {
+  const slug = repoSlug();
+  if (!slug || !app.isPackaged) return;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${slug}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return;
+    const j = await r.json();
+    const latest = String(j.tag_name || '').replace(/^v/, '');
+    if (latest && isNewer(latest, app.getVersion())) {
+      updateInfo = { version: latest, url: String(j.html_url || `https://github.com/${slug}/releases/latest`) };
+      toWindow('update', updateInfo);
+    }
+  } catch { /* offline, or no releases yet */ }
+}
+
+const TITLEBAR = {
+  dark: { color: '#0d0e10', symbolColor: '#8b919c', height: 40 },
+  light: { color: '#ffffff', symbolColor: '#5f6672', height: 40 },
+};
+function applyTitlebar(theme) {
+  if (!win || win.isDestroyed()) return;
+  const t = TITLEBAR[theme] || TITLEBAR.dark;
+  win.setBackgroundColor(t.color);
+  if (process.platform === 'win32') { try { win.setTitleBarOverlay(t); } catch { /* not supported on this window */ } }
+}
+
+function toWindow(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+// ---------- sessions: chat, proposed edits and open tabs, saved per folder ----------
+
+const sessionFile = (root) => userDir('sessions', `${crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 16)}.json`);
+const MAX_CHATS = 50;
+const newChat = () => ({ id: `c${Date.now()}${Math.floor(Math.random() * 1000)}`, title: '', createdAt: Date.now(), updatedAt: Date.now(), transcript: [], agent: null });
+const emptyUi = () => ({ tabs: [], activePath: null, think: false, orchestrator: true, review: false, mode: 'local', previewOpen: false, previewUrl: '' });
+
+// A project's session holds several chats. "session.transcript" always points at the open chat's transcript.
+function loadSession(root) {
+  let data = {};
+  try { data = JSON.parse(fs.readFileSync(sessionFile(root), 'utf8')); } catch { /* first time in this folder */ }
+  let chats = Array.isArray(data.chats)
+    ? data.chats.filter((c) => c && typeof c.id === 'string' && Array.isArray(c.transcript))
+    : [];
+  if (!chats.length && Array.isArray(data.transcript) && data.transcript.length) {
+    // Older single-chat format.
+    const first = data.transcript.find((t) => t.type === 'user');
+    chats = [{ ...newChat(), title: first ? String(first.text).slice(0, 60) : 'Earlier chat', transcript: data.transcript, agent: data.agent || null }];
+  }
+  if (!chats.length) chats = [newChat()];
+  const active = chats.find((c) => c.id === data.activeId) || chats[chats.length - 1];
+  return {
+    chats,
+    activeId: active.id,
+    transcript: active.transcript,
+    allow: Array.isArray(data.allow) ? data.allow.filter((c) => typeof c === 'string') : [],
+    // Settings saved before version 2 predate auto-send: bring them to the current defaults once.
+    ui: { ...emptyUi(), ...(data.ui || {}), ...((data.uiVersion || 0) < 2 ? { review: false, orchestrator: true } : {}) },
+  };
+}
+
+const activeChat = () => session.chats.find((c) => c.id === session.activeId);
+
+function saveSessionNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!ws || !session || !agent) return;
+  try {
+    const chat = activeChat();
+    chat.transcript = session.transcript = session.transcript.slice(-800);
+    chat.agent = agent.exportState();
+    // Restore points hold copies of files, so only the open chat and the two most recent others keep them.
+    const recent = new Set([...session.chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3).map((c) => c.id));
+    for (const c of session.chats) if (c.id !== chat.id && !recent.has(c.id) && c.agent) c.agent.checkpoints = [];
+    const file = sessionFile(ws.root);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const data = { root: ws.root, savedAt: new Date().toISOString(), uiVersion: 2, activeId: session.activeId, chats: session.chats, allow: session.allow, ui: session.ui };
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(data));
+    fs.renameSync(`${file}.tmp`, file);
+  } catch (err) {
+    console.error('Could not save the session:', err.message);
+  }
+}
+
+// Make another chat the open one: park the current chat's state, then load the other into the agent.
+function switchChat(chat) {
+  if (agent.busy) throw new Error('Wait for the assistant to finish, or press Stop, before switching chats.');
+  saveSessionNow();
+  settleApprovals(false);
+  session.activeId = chat.id;
+  session.transcript = chat.transcript;
+  agent.loadState(chat.agent);
+  saveSoon();
+}
+
+function startNewChat() {
+  if (agent.busy) agent.stop();
+  const cur = activeChat();
+  if (cur && !cur.transcript.length) { agent.loadState(null); return cur; } // already empty: reuse it
+  saveSessionNow();
+  const chat = newChat();
+  session.chats.push(chat);
+  if (session.chats.length > MAX_CHATS) {
+    session.chats.sort((a, b) => a.updatedAt - b.updatedAt);
+    session.chats = session.chats.slice(session.chats.length - MAX_CHATS);
+  }
+  settleApprovals(false);
+  session.activeId = chat.id;
+  session.transcript = chat.transcript;
+  agent.loadState(null);
+  saveSoon();
+  return chat;
+}
+
+const chatList = () => [...session.chats]
+  .filter((c) => c.transcript.length || c.id === session.activeId)
+  .sort((a, b) => b.updatedAt - a.updatedAt)
+  .map((c) => ({ id: c.id, title: c.title || 'New chat', updatedAt: c.updatedAt, active: c.id === session.activeId, messages: c.transcript.filter((t) => t.type === 'user').length }));
+function saveSoon() {
+  if (!saveTimer) saveTimer = setTimeout(saveSessionNow, 800);
+}
+
+// Keep a compact copy of what the chat panel showed, so it can be replayed after a restart.
+function record(event) {
+  if (!session) return;
+  const t = session.transcript;
+  if (event.type === 'retract') {
+    const last = t[t.length - 1];
+    if (last && last.type === 'token' && last.agent === event.agent) t.pop();
+    return saveSoon();
+  }
+  if (event.type === 'token') {
+    if (event.kind !== 'content') return;
+    const last = t[t.length - 1];
+    if (last && last.type === 'token' && last.agent === event.agent) last.text += event.text;
+    else t.push({ type: 'token', agent: event.agent, kind: 'content', text: event.text });
+  } else if (event.type === 'changes' || event.type === 'tool_stream' || event.type === 'context' || event.type === 'cmd' || event.type === 'brief_review' || event.type === 'phase') {
+    // the change list is saved with the agent state; live typing and the context meter are not replayed
+  } else if (event.type === 'approval') {
+    t.push({ type: 'notice', text: `Asked to run: ${event.command}` });
+  } else {
+    t.push(event);
+  }
+  saveSoon();
+}
+
+const sendAgentEvent = (event) => {
+  if (event.type === 'brief_log') return logBrief(event.record);
+  record(event);
+  toWindow('agent:event', event);
+  // If Spark is in the background, flash its taskbar button when it finishes or needs an answer.
+  if (['done', 'error', 'approval', 'brief_review'].includes(event.type) && win && !win.isDestroyed() && !win.isFocused()) win.flashFrame(true);
+};
+
+// Show the improved prompt to the user and wait for them to send (possibly edited) or cancel it.
+function requestBriefReview(text) {
+  const id = ++approvalSeq;
+  sendAgentEvent({ type: 'brief_review', id, text });
+  return new Promise((resolve) => briefWaits.set(id, resolve));
+}
+
+// Every improved prompt is appended to a local file, with whether the user edited it and what the coder
+// then changed. This is the raw material for testing or fine-tuning the orchestrator later.
+function logBrief(record) {
+  try {
+    const file = userDir('training', 'briefs.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify({ project: ws ? ws.name : null, ...record }) + String.fromCharCode(10));
+  } catch { /* logging must never break a chat */ }
+}
+
+function requestApproval(command) {
+  // Commands the user chose "Always run" for in this project go straight through.
+  if (session && session.allow.includes(command)) return Promise.resolve(true);
+  const id = ++approvalSeq;
+  sendAgentEvent({ type: 'approval', id, command });
+  return new Promise((resolve) => approvals.set(id, { resolve, command }));
+}
+function settleApprovals(value) {
+  for (const a of approvals.values()) a.resolve(value);
+  approvals.clear();
+  for (const resolve of briefWaits.values()) resolve({ ok: false, text: '' });
+  briefWaits.clear();
+}
+
+function setRoot(root) {
+  saveSessionNow();
+  agent?.stop();
+  settleApprovals(false);
+  killTerm(); // the next terminal starts in the new folder
+  ws = new Workspace(root);
+  agent = new Agent(ws, { emit: sendAgentEvent, approve: requestApproval, reviewBrief: requestBriefReview });
+  session = loadSession(ws.root);
+  agent.loadState(activeChat().agent);
+  const recents = [ws.root, ...(loadState().recents || []).filter((p) => p !== ws.root)].slice(0, 8);
+  saveState({ root: ws.root, recents });
+}
+
+const publicState = () => (ws ? { root: ws.root, name: ws.name } : { root: null, name: null });
+const need = () => { if (!ws) throw new Error('Open a folder first.'); };
+
+// ---------- IPC ----------
+
+function registerIpc() {
+  ipcMain.handle('app:state', () => publicState());
+  ipcMain.handle('folder:open', async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+    if (!r.canceled && r.filePaths[0]) setRoot(r.filePaths[0]);
+    return publicState();
+  });
+  ipcMain.handle('fs:list', (_e, rel) => { need(); return ws.listDir(rel); });
+  ipcMain.handle('fs:read', (_e, rel) => { need(); return ws.readText(rel); });
+  ipcMain.handle('fs:write', (_e, rel, content) => { need(); return ws.writeText(rel, content); });
+  // Show the project folder (or one item inside it) in File Explorer.
+  ipcMain.handle('folder:reveal', async (_e, rel) => {
+    need();
+    if (rel) { shell.showItemInFolder(ws.abs(rel)); return true; }
+    const err = await shell.openPath(ws.root);
+    if (err) throw new Error(err);
+    return true;
+  });
+  ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text ?? '')); return true; });
+  ipcMain.handle('health', () => health());
+  ipcMain.handle('sensors:get', () => (sensors ? sensors.snapshot() : null));
+  ipcMain.handle('complete', (_e, payload) => complete(payload || {}));
+
+  ipcMain.handle('term:start', (_e, cols, rows) => { startTerm(cols, rows); return true; });
+  ipcMain.handle('term:resize', (_e, cols, rows) => { try { term?.resize(Math.max(2, cols | 0), Math.max(1, rows | 0)); } catch { /* resize races are harmless */ } });
+  ipcMain.handle('term:kill', () => killTerm());
+  ipcMain.on('term:input', (_e, data) => { if (typeof data === 'string') term?.write(data); });
+
+  ipcMain.handle('agent:send', (_e, payload) => {
+    need();
+    if (agent.busy) return false;
+    agent.setBackend(backendFor(payload && payload.mode)); // throws a clear message if nothing is set up
+    const checkpointId = Date.now();
+    const chat = activeChat();
+    if (!chat.title) chat.title = String(payload.text || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    chat.updatedAt = Date.now();
+    record({ type: 'user', text: String(payload.text || ''), checkpoint: checkpointId });
+    agent.send({ ...payload, checkpointId });
+    return checkpointId;
+  });
+  ipcMain.handle('agent:stop', () => { agent?.stop(); settleApprovals(false); });
+  // New chat: the current one is kept in the history.
+  ipcMain.handle('agent:reset', () => { need(); startNewChat(); return true; });
+  ipcMain.handle('chats:list', () => (session ? chatList() : []));
+  ipcMain.handle('chats:open', (_e, id) => {
+    need();
+    const chat = session.chats.find((c) => c.id === id);
+    if (!chat) throw new Error('That chat no longer exists.');
+    if (chat.id !== session.activeId) switchChat(chat);
+    return true;
+  });
+  ipcMain.handle('chats:delete', (_e, id) => {
+    need();
+    if (id === session.activeId) {
+      if (agent.busy) agent.stop();
+      const chat = activeChat();
+      chat.transcript.length = 0;
+      chat.title = '';
+      agent.loadState(null);
+    } else {
+      session.chats = session.chats.filter((c) => c.id !== id);
+    }
+    saveSoon();
+    return true;
+  });
+  // Save the open chat as a readable Markdown log (for reviewing what went wrong).
+  ipcMain.handle('chats:export', async () => {
+    need();
+    saveSessionNow();
+    const chat = activeChat();
+    if (!chat.transcript.length) throw new Error('This chat is empty.');
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    const r = await dialog.showSaveDialog(win, {
+      title: 'Export chat log',
+      defaultPath: path.join(app.getPath('documents'), 'spark-chat-' + stamp + '.md'),
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, chatToMarkdown({ root: ws.root, chat, agentState: chat.agent }), 'utf8');
+    shell.showItemInFolder(r.filePath);
+    return r.filePath;
+  });
+  ipcMain.handle('agent:brief', (_e, id, ok, text) => {
+    const resolve = briefWaits.get(id);
+    if (!resolve) return;
+    briefWaits.delete(id);
+    resolve({ ok: !!ok, text: String(text || '') });
+  });
+  ipcMain.handle('training:reveal', () => { const f = userDir('training', 'briefs.jsonl'); if (fs.existsSync(f)) shell.showItemInFolder(f); return fs.existsSync(f) ? f : null; });
+  ipcMain.handle('agent:context', () => (agent ? agent.contextInfo() : null));
+  ipcMain.handle('agent:compact', async (_e, mode) => {
+    need();
+    if (agent.busy) throw new Error('Wait for the assistant to finish before compacting.');
+    agent.busy = true;
+    try {
+      agent.setBackend(backendFor(mode));
+      const done = await agent.compact();
+      if (done) record({ type: 'notice', text: 'Chat compacted: the earlier conversation was replaced by a summary to free up space.' });
+      saveSoon();
+      return { done, ...agent.contextInfo() };
+    } catch (err) {
+      throw new Error(friendlyError(err));
+    } finally {
+      agent.busy = false;
+    }
+  });
+  ipcMain.handle('agent:approve', (_e, id, ok, always) => {
+    const a = approvals.get(id);
+    if (!a) return;
+    if (ok && always && session && !session.allow.includes(a.command)) { session.allow.push(a.command); saveSoon(); }
+    a.resolve(!!ok);
+    approvals.delete(id);
+  });
+
+  // Files: listing, search, create, rename, delete (to the Recycle Bin).
+  ipcMain.handle('fs:files', () => { need(); return ws.listFiles(); });
+  ipcMain.handle('fs:search', (_e, query) => { need(); return ws.search(query, 200); });
+  ipcMain.handle('fs:create', (_e, rel, isDir) => { need(); return ws.create(rel, !!isDir); });
+  ipcMain.handle('fs:rename', (_e, from, to) => { need(); return ws.rename(from, to); });
+  ipcMain.handle('fs:trash', async (_e, rel) => {
+    need();
+    const p = ws.abs(rel);
+    if (p.toLowerCase() === ws.root.toLowerCase()) throw new Error('Refusing to delete the project folder');
+    await shell.trashItem(p);
+    return true;
+  });
+
+  // Project rules: open the rules file, creating a starter one if the project has none.
+  ipcMain.handle('rules:open', async () => {
+    need();
+    for (const name of RULES_FILES) if (await ws.exists(name)) return name;
+    await ws.writeText('SPARK.md', RULES_TEMPLATE);
+    return 'SPARK.md';
+  });
+
+  // Checkpoints: put the project's files back to how they were before a message.
+  ipcMain.handle('checkpoint:restore', async (_e, id) => {
+    need();
+    if (agent.busy) throw new Error('Wait for the assistant to finish, or press Stop, before restoring.');
+    const out = await agent.restoreCheckpoint(id);
+    record({ type: 'notice', text: `Restored ${out.length} file${out.length === 1 ? '' : 's'} to an earlier point.` });
+    saveSoon();
+    return out;
+  });
+
+  // Inline edit (Ctrl+K): one request at a time, streamed back to the editor.
+  ipcMain.handle('inline:edit', async (_e, payload) => {
+    inlineAbort?.abort();
+    const ac = (inlineAbort = new AbortController());
+    try {
+      const backend = backendFor(payload && payload.mode);
+      const r = await inlineEdit(payload || {}, (t) => toWindow('inline:token', t), ac.signal, backend);
+      if (backend && agent) { agent.setBackend(backend); agent.addSpend(r.usage); saveSoon(); }
+      return { ok: true, text: r.text };
+    } catch (err) {
+      if (ac.signal.aborted) return { ok: false, cancelled: true };
+      return { ok: false, error: friendlyError(err) };
+    } finally {
+      if (inlineAbort === ac) inlineAbort = null;
+    }
+  });
+  ipcMain.handle('inline:cancel', () => { inlineAbort?.abort(); });
+
+  ipcMain.handle('changes:list', () => (agent ? agent.listChanges() : []));
+  ipcMain.handle('changes:get', (_e, rel) => agent?.getChange(rel) || null);
+  ipcMain.handle('changes:keep', (_e, rel) => { agent?.keepChange(rel || null); saveSoon(); });
+  ipcMain.handle('changes:undo', async (_e, rel) => { need(); const r = await agent.undoChange(rel || null); saveSoon(); return r; });
+
+  ipcMain.handle('session:get', () => (session ? { transcript: session.transcript, ui: session.ui, busy: !!agent?.busy } : null));
+  ipcMain.handle('session:ui', (_e, ui) => {
+    if (!session || !ui || typeof ui !== 'object') return;
+    session.ui = {
+      tabs: Array.isArray(ui.tabs) ? ui.tabs.filter((p) => typeof p === 'string').slice(0, 40) : [],
+      activePath: typeof ui.activePath === 'string' ? ui.activePath : null,
+      think: !!ui.think,
+      orchestrator: !!ui.orchestrator,
+      review: !!ui.review,
+      mode: ui.mode === 'cloud' ? 'cloud' : 'local',
+      previewOpen: !!ui.previewOpen,
+      previewUrl: typeof ui.previewUrl === 'string' ? ui.previewUrl.slice(0, 500) : '',
+    };
+    saveSoon();
+  });
+
+  ipcMain.handle('servers:get', () => servers.snapshot());
+  ipcMain.handle('servers:stop', (_e, key) => servers.stopOne(String(key)));
+  ipcMain.handle('servers:start', (_e, key) => { servers.startOne(String(key)); });
+  ipcMain.handle('servers:restart', (_e, key) => { servers.restartOne(String(key)); });
+
+  ipcMain.handle('settings:get', () => settingsInfo());
+  ipcMain.handle('settings:set', async (_e, patch) => {
+    const before = getSettings();
+    const next = { ...before };
+    const p = patch && typeof patch === 'object' ? patch : {};
+    if (p.theme === 'dark' || p.theme === 'light') next.theme = p.theme;
+    if (Number.isFinite(p.fontSize)) next.fontSize = Math.max(10, Math.min(24, Math.round(p.fontSize)));
+    if (Number.isFinite(p.warmAt)) next.warmAt = Math.max(40, Math.min(110, Math.round(p.warmAt)));
+    if (Number.isFinite(p.hotAt)) next.hotAt = Math.max(next.warmAt + 1, Math.min(120, Math.round(p.hotAt)));
+    if (typeof p.localModels === 'boolean') next.localModels = p.localModels && canRunLocal(hardware.gb);
+    if (typeof p.localAutocomplete === 'boolean') next.localAutocomplete = p.localAutocomplete && canRunAutocomplete(hardware.gb);
+    if (p.provider === '' || PROVIDERS[p.provider]) next.provider = p.provider;
+    if (typeof p.customBaseUrl === 'string') next.customBaseUrl = p.customBaseUrl.trim().slice(0, 300);
+    if (typeof p.setupDone === 'boolean') next.setupDone = p.setupDone;
+    if (typeof p.cloudNoticeSeen === 'boolean') next.cloudNoticeSeen = p.cloudNoticeSeen;
+    saveState({ settings: next });
+    if (next.theme !== before.theme) applyTitlebar(next.theme);
+    if (next.localModels !== before.localModels || next.localAutocomplete !== before.localAutocomplete) {
+      if (agent?.busy) agent.stop();
+      servers.setModels(serverModels()); // not awaited: progress shows in the model panel
+    }
+    return settingsInfo();
+  });
+
+  // ----- cloud providers -----
+  ipcMain.handle('cloud:setKey', (_e, id, key) => {
+    if (!PROVIDERS[id]) throw new Error('Unknown provider.');
+    const saved = secrets.set(id, key);
+    return { saved, info: settingsInfo() };
+  });
+  ipcMain.handle('cloud:removeKey', (_e, id) => {
+    secrets.remove(String(id));
+    const s = getSettings();
+    if (s.provider === id && !PROVIDERS[id]?.keyOptional) saveState({ settings: { ...s, provider: '' } });
+    return settingsInfo();
+  });
+  ipcMain.handle('cloud:signIn', async (_e, id) => {
+    if (id !== 'openrouter') throw new Error('Sign-in is only available for OpenRouter.');
+    const r = await signInOpenRouter();
+    if (win && !win.isDestroyed()) { win.show(); win.focus(); }
+    return { saved: r.saved, info: settingsInfo() };
+  });
+  ipcMain.handle('cloud:models', async (_e, id) => {
+    const p = PROVIDERS[id];
+    if (!p) throw new Error('Unknown provider.');
+    const s = getSettings();
+    const apiKey = secrets.get(id);
+    if (!apiKey && !p.keyOptional) throw new Error(`Add a ${p.name} key first.`);
+    const list = await listModels({ provider: id, apiKey, customBaseUrl: s.customBaseUrl });
+    modelMeta[id] = Object.fromEntries(list.filter((m) => m.context).map((m) => [m.id, m.context]));
+    return list;
+  });
+  ipcMain.handle('cloud:setModel', (_e, id, model) => {
+    if (!PROVIDERS[id]) throw new Error('Unknown provider.');
+    const s = getSettings();
+    const models = { ...(s.models || {}), [id]: String(model || '') };
+    const modelContext = { ...(s.modelContext || {}) };
+    const ctx = modelMeta[id] && modelMeta[id][model];
+    if (ctx) modelContext[`${id}/${model}`] = ctx;
+    saveState({ settings: { ...s, models, modelContext, provider: s.provider || id } });
+    return settingsInfo();
+  });
+  // Links the app is allowed to open in the browser: provider key pages and this project's own pages.
+  ipcMain.handle('open:external', (_e, url) => {
+    const u = String(url || '');
+    const allowed = Object.values(PROVIDERS).some((p) => p.keyUrl && p.keyUrl === u) || (repoSlug() && u.startsWith(`https://github.com/${repoSlug()}/`));
+    if (!allowed) throw new Error('That link cannot be opened from here.');
+    return shell.openExternal(u);
+  });
+
+  ipcMain.handle('folder:recent', () => (loadState().recents || []).filter((p) => fs.existsSync(p)).map((p) => ({ path: p, name: path.basename(p), open: !!ws && ws.root === p })));
+  ipcMain.handle('folder:openPath', (_e, p) => {
+    if (typeof p === 'string' && fs.existsSync(p) && fs.statSync(p).isDirectory()) setRoot(p);
+    return publicState();
+  });
+  ipcMain.handle('git:status', () => (ws ? gitStatus(ws.root) : {}));
+  ipcMain.handle('servers:download', () => { servers.downloadMissing(); });
+  ipcMain.handle('servers:cancel', () => { servers.cancelDownload(); });
+  ipcMain.handle('servers:retry', () => { servers.retry(); });
+}
+
+// ---------- window ----------
+
+function createWindow() {
+  const b = loadState().bounds || {};
+  win = new BrowserWindow({
+    width: b.width || 1440,
+    height: b.height || 900,
+    x: b.x,
+    y: b.y,
+    minWidth: 900,
+    minHeight: 560,
+    backgroundColor: TITLEBAR[getSettings().theme]?.color || '#0d0e10',
+    icon: path.join(__dirname, 'assets', 'icon-256.png'),
+    // macOS draws its own window buttons on the left; Windows needs the overlay on the right.
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    ...(process.platform === 'darwin' ? {} : { titleBarOverlay: TITLEBAR[getSettings().theme] || TITLEBAR.dark }),
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  if (b.maximized) win.maximize();
+  win.once('ready-to-show', () => win.show());
+  win.on('focus', () => win.flashFrame(false));
+  win.on('close', () => {
+    if (process.env.SPARK_SELFTEST) return;
+    saveState({ bounds: { ...win.getNormalBounds(), maximized: win.isMaximized() } });
+  });
+  win.webContents.on('before-input-event', (_e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
+  });
+  // Never navigate away from the app or open new windows.
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  if (process.env.SPARK_SELFTEST) runSelfTest();
+}
+
+// Developer check: load the UI, capture a screenshot and the console, then quit.
+function runSelfTest() {
+  const outDir = process.env.SPARK_SELFTEST;
+  const log = [];
+  win.webContents.on('console-message', (e) => log.push(`[${e.level}] ${e.message} (${e.sourceId}:${e.lineNumber})`));
+  win.webContents.once('did-finish-load', async () => {
+    try {
+      await new Promise((r) => setTimeout(r, Number(process.env.SPARK_SELFTEST_DELAY || 3500)));
+      if (process.env.SPARK_SELFTEST_JS) {
+        const res = await win.webContents.executeJavaScript(process.env.SPARK_SELFTEST_JS);
+        log.push(`[js result] ${JSON.stringify(res)}`);
+        await new Promise((r) => setTimeout(r, Number(process.env.SPARK_SELFTEST_WAIT || 2500)));
+      }
+      const img = await win.webContents.capturePage();
+      fs.writeFileSync(path.join(outDir, 'shot.png'), img.toPNG());
+    } catch (err) {
+      log.push(`[selftest error] ${err.stack || err}`);
+    }
+    fs.writeFileSync(path.join(outDir, 'console.log'), log.join('\n'));
+    app.quit();
+  });
+}
+
+// ---------- startup ----------
+
+if (process.env.SPARK_USER_DATA) app.setPath('userData', process.env.SPARK_USER_DATA);
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+
+  app.whenReady().then(async () => {
+    Menu.setApplicationMenu(null);
+    app.setAppUserModelId('local.spark.ide');
+    // Work out how much GPU memory this machine has, and choose a model set that fits it.
+    try { hardware = await detectGpuMemory(); } catch { /* keep the default */ }
+    if (process.env.SPARK_FAKE_GPU_GB) hardware = { gb: Number(process.env.SPARK_FAKE_GPU_GB), source: 'test value' };
+    // First ever start on this computer: remember that setup has not been done yet.
+    if (!fs.existsSync(userDir('state.json'))) saveState({ settings: { ...DEFAULT_SETTINGS, setupDone: false } });
+    secrets = new Secrets(userDir('keys.json'));
+    configureAgent({ contextTokens: LOCAL_CONTEXT_TOKENS, orchestratorUrl: `http://127.0.0.1:${TIERS.large.orchestratorPort}` });
+    servers = new ModelServers({
+      models: serverModels(),
+      // Packaged: llama.cpp ships inside the app. Development: use the copy in the user folder.
+      llamaDir: process.env.SPARK_LLAMA_DIR || (app.isPackaged ? path.join(process.resourcesPath, 'llama') : path.join(os.homedir(), 'llama.cpp')),
+      modelsDir: userDir('models'),
+      extraModelDirs: [path.join(os.homedir(), 'models')],
+      logDir: userDir('logs'),
+      emit: (snapshot) => toWindow('servers:status', snapshot),
+    });
+    const start = process.env.SPARK_ROOT || loadState().root;
+    if (start && fs.existsSync(start)) setRoot(start);
+    registerIpc();
+    createWindow();
+    servers.ensureAll().then(() => servers.watch());
+    sensors = new Sensors((snapshot) => toWindow('sensors', snapshot));
+    sensors.start();
+    checkForUpdate();
+  });
+
+  app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', () => {
+    saveSessionNow();
+    killTerm();
+    servers?.stopAll();
+    sensors?.stop();
+  });
+}

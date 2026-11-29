@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; worker-src 'self' blob:; connect-src 'none'; frame-src http://localhost:* http://127.0.0.1:* file:">
+  <title>Spark</title>
+  <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header id="titlebar">
+    <div class="brand"><span class="brand-mark"></span>Spark</div>
+    <button id="project-name" class="ghost" title="Show this project in File Explorer" hidden></button>
+    <span class="spacer"></span>
+    <button id="settings-open" class="ghost" title="Settings (Ctrl+,)">Settings</button>
+  </header>
+
+  <div id="main">
+    <aside id="sidebar">
+      <div class="pane-head">
+        <span>Files</span>
+        <span>
+          <button id="reveal-folder" class="ghost" title="Show this project in File Explorer" hidden>Explorer</button>
+          <button id="new-file" class="ghost" title="New file" hidden>New</button>
+          <button id="open-folder" class="ghost" title="Open a different folder (Ctrl+O)">Open</button>
+        </span>
+      </div>
+      <div id="tree"></div>
+    </aside>
+    <div class="resizer" data-side="left"></div>
+
+    <section id="center">
+      <div id="tabs"></div>
+      <div id="review-bar" hidden>
+        <span id="review-title"></span>
+        <span class="spacer"></span>
+        <button id="review-reject" class="ghost">Undo change</button>
+        <button id="review-accept" class="primary">Keep</button>
+        <button id="review-close" class="ghost" title="Close review">Close</button>
+      </div>
+      <div id="work-row">
+      <div id="editor-wrap">
+        <div id="inline-bar" hidden>
+          <input id="inline-input" type="text" spellcheck="false" placeholder="Describe the change to the selected code…">
+          <span id="inline-status" class="muted">Enter to apply · Esc to cancel</span>
+        </div>
+        <div id="editor"></div>
+        <div id="diff" hidden></div>
+        <div id="editor2-wrap">
+          <div id="e2head"><span id="e2name"></span><span class="spacer"></span><button id="e2close" class="ghost" title="Close the side editor">Close</button></div>
+          <div id="editor2"></div>
+        </div>
+        <div id="allchanges" hidden></div>
+        <div id="welcome">
+          <div class="welcome-card">
+            <div class="welcome-title">Spark</div>
+            <p id="welcome-text">Open a folder to start.</p>
+            <button id="welcome-open" class="primary">Open folder</button>
+            <div id="recents"></div>
+            <div class="keys">
+              <span><kbd>Ctrl</kbd><kbd>O</kbd> Open folder</span>
+              <span><kbd>Ctrl</kbd><kbd>S</kbd> Save</span>
+              <span><kbd>Ctrl</kbd><kbd>L</kbd> Ask the assistant</span>
+              <span><kbd>Ctrl</kbd><kbd>B</kbd> Toggle files</span>
+              <span><kbd>Ctrl</kbd><kbd>`</kbd> Terminal</span>
+              <span><kbd>Tab</kbd> Accept suggestion</span>
+              <span><kbd>Ctrl</kbd><kbd>P</kbd> Go to file</span>
+              <span><kbd>Ctrl</kbd><kbd>K</kbd> Edit selection with AI</span>
+              <span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd> Search project</span>
+              <span><kbd>@</kbd> Attach a file in chat</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="preview-resizer" hidden></div>
+      <div id="preview" hidden>
+        <div class="pane-head">
+          <input id="preview-url" type="text" spellcheck="false" placeholder="index.html or http://localhost:3000" title="A file in the project, or a local address">
+          <span>
+            <button id="preview-reload" class="ghost" title="Reload the preview">Reload</button>
+            <button id="preview-hide" class="ghost" title="Hide the preview">Hide</button>
+          </span>
+        </div>
+        <div id="preview-msg" class="muted" hidden></div>
+        <iframe id="preview-frame" title="Website preview" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe>
+      </div>
+      </div>
+      <div id="term-resizer" hidden></div>
+      <div id="terminal-panel" hidden>
+        <div class="pane-head">
+          <span class="term-tabs">
+            <button id="term-tab-shell" class="ghost on" title="Your own terminal">Terminal</button>
+            <button id="term-tab-agent" class="ghost" title="Commands the assistant runs, shown as they happen">Assistant commands</button>
+          </span>
+          <span>
+            <button id="term-restart" class="ghost" title="Start a fresh shell in the project folder">Restart</button>
+            <button id="term-hide" class="ghost" title="Hide terminal (Ctrl+`)">Hide</button>
+          </span>
+        </div>
+        <div id="terminal"></div>
+        <div id="terminal-agent" hidden></div>
+      </div>
+    </section>
+    <div class="resizer" data-side="right"></div>
+
+    <aside id="chat">
+      <div class="pane-head">
+        <span>Assistant</span>
+        <span>
+          <button id="history-open" class="ghost" title="See and reopen earlier chats in this project">History</button>
+          <button id="rules-open" class="ghost" title="Open the project rules file. The AI reads it on every request.">Rules</button>
+          <button id="new-chat" class="ghost" title="Start a new conversation. The current one is kept in History.">New chat</button>
+        </span>
+      </div>
+      <div id="history" hidden></div>
+      <div id="setup" hidden>
+        <div id="setup-title"></div>
+        <div id="setup-rows"></div>
+        <div id="setup-actions">
+          <span id="setup-note" class="muted"></span>
+          <span class="spacer"></span>
+          <button id="setup-cancel" class="ghost" hidden>Pause</button>
+          <button id="setup-retry" class="ghost" hidden>Retry</button>
+          <button id="setup-download" class="primary" hidden>Download</button>
+        </div>
+      </div>
+      <div id="messages">
+        <div id="chat-empty">
+          <p>Ask about your code or describe a change.</p>
+          <p class="muted">The orchestrator turns your message into a clear prompt, and the coder carries it out. You watch the edits being written into your project, and can undo any of them.</p>
+        </div>
+      </div>
+      <div id="activity" hidden><i class="spin"></i><span id="activity-text"></span><span id="activity-time"></span></div>
+      <div id="changes" hidden>
+        <div class="changes-head">
+          <span id="changes-count"></span>
+          <span class="spacer"></span>
+          <button id="review-all" class="ghost" title="See every change from the assistant in one view">Review all</button>
+          <button id="reject-all" class="ghost">Undo all</button>
+          <button id="accept-all" class="primary">Keep all</button>
+        </div>
+        <div id="changes-list"></div>
+      </div>
+      <div id="composer">
+        <div id="mention" hidden></div>
+        <textarea id="input" rows="1" placeholder="Ask or describe a change…"></textarea>
+        <div class="composer-row options">
+          <select id="mode" title="Which models answer in this project" hidden>
+            <option value="local">Local models</option>
+            <option value="cloud">Cloud model</option>
+          </select>
+          <button id="cloud-badge" class="ghost" hidden></button>
+          <label class="toggle" title="On: the orchestrator model rewrites your message into a clearer, more complete prompt, and the coder carries that out. Off: your message goes to the coder exactly as you typed it."><input type="checkbox" id="use-orch"> Orchestrator</label>
+          <label class="toggle" title="Show the improved prompt and let you edit it before it goes to the coder"><input type="checkbox" id="use-review"> Review</label>
+          <label class="toggle" title="Let the orchestrator reason before it writes the prompt. Slower, sometimes better."><input type="checkbox" id="think"> Think</label>
+        </div>
+        <div class="composer-row">
+          <span id="ctx-meter" title="How full this chat's memory is">Context 0%</span>
+          <span id="spend" hidden></span>
+          <button id="compact" class="ghost" title="Summarise the chat so far to free up memory and keep going" disabled>Compact</button>
+          <span class="spacer"></span>
+          <button id="stop" class="ghost" hidden>Stop</button>
+          <button id="send" class="primary">Send</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div id="palette" hidden>
+    <div class="palette-box">
+      <div id="palette-title"></div>
+      <input id="palette-input" type="text" spellcheck="false">
+      <div id="palette-list"></div>
+    </div>
+  </div>
+  <div id="ctx" hidden></div>
+  <div id="settings" hidden><div id="settings-box"></div></div>
+  <div id="wizard" hidden><div id="wizard-box"></div></div>
+  <div id="models-pop" hidden></div>
+
+  <footer id="statusbar">
+    <span class="model"><i id="dot-orchestrator" class="dot"></i>Orchestrator</span>
+    <span class="model"><i id="dot-coder" class="dot"></i>Coder</span>
+    <button id="ac-toggle" class="model status-btn"><i id="dot-autocomplete" class="dot"></i><span id="ac-label">Autocomplete</span></button>
+    <button id="update-btn" class="status-btn" hidden></button>
+    <button id="term-toggle" class="status-btn" title="Show or hide the terminal (Ctrl+`)">Terminal</button>
+    <button id="autosave-toggle" class="status-btn" title="When on, your typing is saved a moment after you pause, and when you switch to another app. Click to switch.">Auto-save on</button>
+    <button id="preview-toggle" class="status-btn" title="Show or hide the website preview">Preview</button>
+    <span class="spacer"></span>
+    <span id="temps" class="temps" hidden></span>
+    <span id="save-status"></span>
+    <button id="save-btn" class="status-btn" title="Save this file (Ctrl+S)" hidden>Save</button>
+    <span id="status-file"></span>
+    <span id="status-pos"></span>
+  </footer>
+
+  <!-- The terminal scripts must load before the editor's module loader so they register as globals. -->
+  <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
+  <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="../node_modules/monaco-editor/min/vs/loader.js"></script>
+  <script src="app.js"></script>
+  <script src="features.js"></script>
+  <script src="ui2.js"></script>
+  <script src="cloud.js"></script>
+</body>
+</html>

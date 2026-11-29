@@ -1,0 +1,109 @@
+{
+  "name": "spark-ide",
+  "version": "0.9.0",
+  "description": "A minimal code editor with an AI assistant that runs on your own computer or with a cloud model",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win-arm64": "electron-builder --win --arm64 --publish never",
+    "dist:win-x64": "electron-builder --win --x64 --publish never",
+    "dist:mac-arm64": "electron-builder --mac --arm64 --publish never",
+    "dist:mac-x64": "electron-builder --mac --x64 --publish never",
+    "dist:linux-x64": "electron-builder --linux --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "monaco-editor": "^0.52.2",
+    "node-pty": "^1.1.0"
+  },
+  "productName": "Spark",
+  "author": "Spark",
+  "build": {
+    "appId": "local.spark.ide",
+    "productName": "Spark",
+    "npmRebuild": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "agent.js",
+      "servers.js",
+      "workspace.js",
+      "secrets.js",
+      "providers.js",
+      "toolcalls.js",
+      "assets/**/*",
+      "platform.js",
+      "tiers.js",
+      "improver.js",
+      "chatlog.js",
+      "sensors.js",
+      "projectmap.js",
+      "preload.js",
+      "renderer/**/*",
+      "package.json",
+      "!node_modules/monaco-editor/dev/**",
+      "!node_modules/monaco-editor/esm/**",
+      "!node_modules/monaco-editor/min-maps/**",
+      "!**/*.map"
+    ],
+    "extraResources": [
+      {
+        "from": "../llama-bin/${os}-${arch}",
+        "to": "llama",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis"
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Spark",
+      "artifactName": "Spark-Setup-${version}-win-${arch}.${ext}"
+    },
+    "asar": false,
+    "mac": {
+      "target": [
+        {
+          "target": "dmg"
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "artifactName": "Spark-${version}-mac-${arch}.${ext}",
+      "icon": "assets/icon.png"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage"
+        }
+      ],
+      "category": "Development",
+      "icon": "assets/icon.png",
+      "artifactName": "Spark-${version}-linux-${arch}.${ext}"
+    }
+  },
+  "repository": "github:sychurchilly/spark-ide",
+  "homepage": "https://github.com/sychurchilly/spark-ide"
+}

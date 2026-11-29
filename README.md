@@ -1,0 +1,56 @@
+# Spark
+
+A minimal code editor with an AI assistant that can run entirely on your own computer, or use a cloud model when the computer is not powerful enough.
+
+"Spark" is a working name.
+
+## What it does
+
+- **Editor:** file tree, tabs, split view, terminal, project search, light and dark themes.
+- **Assistant:** describe a change in plain words; the assistant reads the project and edits the files while you watch. Every change can be undone, per file or back to any earlier message.
+- **Local models:** on a computer with about 28 GB of GPU memory, Spark runs three models itself with [llama.cpp](https://github.com/ggml-org/llama.cpp): an orchestrator that rewrites your message into a clear prompt, a coder that does the work, and a small model for autocomplete. Nothing leaves the machine.
+- **Cloud models:** on any other computer, or whenever you choose, Spark uses a provider you connect: Anthropic, OpenAI, Google Gemini, OpenRouter, or any OpenAI-compatible address. Keys are stored in the operating system's secure storage.
+- **First-run check:** on first launch Spark measures the computer and tells you whether it can run the local models.
+
+## Install
+
+Download the installer for your system from the [Releases](../../releases) page.
+
+| System | File |
+|---|---|
+| Windows (Intel/AMD) | `Spark-Setup-<version>-win-x64.exe` |
+| Windows (Arm) | `Spark-Setup-<version>-win-arm64.exe` |
+| macOS (Apple Silicon) | `Spark-<version>-mac-arm64.dmg` |
+| macOS (Intel) | `Spark-<version>-mac-x64.dmg` |
+| Linux (x64) | `Spark-<version>-linux-x86_64.AppImage` |
+
+The installers are **not code-signed yet**, so your system will warn you:
+
+- **Windows:** "Windows protected your PC" → More info → Run anyway.
+- **macOS:** right-click the app → Open → Open. If macOS says the app is damaged, run `xattr -cr /Applications/Spark.app` in Terminal.
+- **Linux:** make the file executable (`chmod +x`) and run it.
+
+## Status
+
+Early and changing quickly. Local models have been tested on one machine (Windows on Arm with an NVIDIA GPU). The cloud providers were built against their published APIs; only the OpenAI-compatible path has been exercised end to end, against a local stand-in service. The macOS and Linux builds are produced automatically and have not been run by the author.
+
+## Privacy
+
+- In local mode nothing is sent anywhere.
+- In cloud mode your messages, and the parts of your code the assistant reads, are sent to the provider you chose. The app shows a "Cloud" marker whenever this is the case.
+- Usage figures are the token counts the provider returns. A cost is shown only when the provider itself reports one.
+- The app checks this repository's Releases page for a newer version on start.
+
+## Build from source
+
+```
+npm ci
+node scripts/fetch-llama.js win x64     # or: win arm64, mac arm64, mac x64, linux x64
+npx electron-builder --win --x64
+```
+
+`npm start` runs the app without packaging it (it then expects llama.cpp in `~/llama.cpp`).
+
+## Licence
+
+No licence has been chosen yet. Until one is added, the code is published for reading and personal use only.
