@@ -274,7 +274,11 @@ function showWizard(step = 'check') {
     result.append(el('div', 'wcheck-title', cloudInfo.canRunLocal ? 'This computer can run the local models' : 'This computer cannot run the local models'));
     result.append(el('div', null, `Found about ${hw.gb} GB of GPU memory (${hw.source}). The local models need about ${cloudInfo.localNeedsGB} GB.`));
     box.append(result);
-    if (cloudInfo.canRunLocal) {
+    if (cloudInfo.canRunLocal && cloudInfo.localInstalled) {
+      p('The local models are already downloaded on this computer, so nothing needs installing. They keep everything on this machine and cost nothing to use. You can also connect a cloud provider and switch between the two per project.');
+      button('Connect a cloud provider too', 'ghost', async () => { cloudInfo = await api.settingsSet({ localModels: true, localAutocomplete: true }); showWizard('cloud'); });
+      button('Keep using local models', 'primary', async () => { cloudInfo = await api.settingsSet({ localModels: true, localAutocomplete: true }); await finish(); });
+    } else if (cloudInfo.canRunLocal) {
       p(`Local models keep everything on this computer and cost nothing to use, but need a ${gbOf(cloudInfo.localDownloadBytes)} download. Cloud models need an account with a provider. You can use both and switch per chat.`);
       button('Use cloud models', 'ghost', () => showWizard('cloud'));
       button(`Download local models (${gbOf(cloudInfo.localDownloadBytes)})`, 'primary', async () => {

@@ -97,8 +97,9 @@ function getSettings() {
   const s = { ...DEFAULT_SETTINGS, ...(st.settings || {}) };
   if (s.setupDone === undefined) {
     // No setup flag at all means an install from before the setup screen existed (a new install
-    // writes the flag on its very first start). Keep it working the way it did.
-    s.setupDone = true;
+    // writes the flag on its very first start). Keep its local models working as they did, and show
+    // the setup screen once so the owner sees the machine check and the new cloud options.
+    s.setupDone = false;
     if (canRunLocal(hardware.gb)) { s.localModels = true; s.localAutocomplete = true; }
   }
   return s;
@@ -138,6 +139,7 @@ const settingsInfo = () => {
     localDownloadBytes: totalBytes(TIERS.large.models),
     autocompleteBytes: AUTOCOMPLETE.bytes,
     localReady: localReady(),
+    localInstalled: !!servers && TIERS.large.models.every((m) => !!servers.modelPath(m)), // already downloaded
     secureStorage: secrets ? secrets.secure() : false,
     providers: Object.entries(PROVIDERS).map(([id, p]) => ({
       id, name: p.name, note: p.note || '', keyUrl: p.keyUrl || '', signIn: !!p.signIn, keyOptional: !!p.keyOptional,
