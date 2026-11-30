@@ -358,6 +358,10 @@ class AcpAgent {
     if (u.title) tool.title = String(u.title);
     if (u.kind) tool.kind = u.kind;
     for (const loc of u.locations || []) { const rel = this.inProject(loc.path); if (rel && !tool.paths.includes(rel)) tool.paths.push(rel); }
+    // Some agents name the file only in the tool's input.
+    const raw = u.rawInput && typeof u.rawInput === 'object' ? u.rawInput : {};
+    for (const k of ['file_path', 'path', 'abs_path', 'filePath', 'absolute_path', 'notebook_path']) { const rel = this.inProject(raw[k]); if (rel && !tool.paths.includes(rel)) tool.paths.push(rel); }
+    if (tool.kind === 'execute' && typeof raw.command === 'string' && raw.command) tool.command = raw.command;
     const changes = /^(edit|delete|move)$/.test(tool.kind);
     // What a file held before the agent changed it, from the diff it reports.
     for (const c of u.content || []) {
@@ -372,9 +376,12 @@ class AcpAgent {
 
     const name = KIND_TOOL[tool.kind] || tool.title || 'Working';
     const args = tool.paths[0] && (tool.kind === 'read' || changes) ? { path: tool.paths[0] }
-      : tool.kind === 'execute' ? { command: tool.title }
+      : tool.kind === 'execute' ? { command: tool.command || tool.title }
         : tool.kind === 'search' ? { query: tool.title } : {};
-    if (!tool.started && (first || u.status)) { tool.started = true; t.emit({ type: 'tool', agent: 'coder', id: u.toolCallId, name, args, phase: 'start' }); }
+    // A file tool is announced once its file is known (it often arrives in a second message), so the chat line can name it.
+    const fileTool = tool.kind === 'read' || changes;
+    const ready = !fileTool || tool.paths.length > 0 || !first || u.status === 'completed' || u.status === 'failed';
+    if (!tool.started && ready) { tool.started = true; t.emit({ type: 'tool', agent: 'coder', id: u.toolCallId, name, args, phase: 'start' }); }
     if (!tool.done && (u.status === 'completed' || u.status === 'failed')) {
       tool.done = true;
       t.emit({ type: 'tool', agent: 'coder', id: u.toolCallId, name, args, ok: u.status === 'completed', phase: 'end' });
