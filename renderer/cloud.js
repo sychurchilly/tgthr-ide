@@ -107,8 +107,11 @@ function providerCard(p, rerender) {
   const use = el('input');
   use.type = 'radio'; use.name = 'cloud-provider'; use.checked = p.active;
   use.onchange = () => run(async () => { cloudInfo = await api.settingsSet({ provider: p.id }); rerender(); syncMode(); });
-  head.append(use, el('span', 'pname', p.name), el('span', `pstate${p.hasKey ? ' ok' : ''}`, p.hasKey ? 'Connected' : p.keyOptional ? 'Key optional' : 'Not connected'));
-  card.append(head, el('div', 'shint', p.note));
+  head.append(use, el('span', 'pname', p.name), el('span', `pstate${p.hasKey ? ' ok' : ''}`, p.hasKey ? '● Connected' : p.keyOptional ? 'Key optional' : 'Not connected'));
+  const left = el('div', 'pleft');
+  const right = el('div', 'pright');
+  left.append(head, el('div', 'shint', p.note));
+  card.append(left, right);
 
   if (p.id === 'custom') {
     const addr = el('input');
@@ -116,15 +119,15 @@ function providerCard(p, rerender) {
     addr.value = cloudInfo.settings.customBaseUrl || '';
     addr.onchange = () => run(async () => { cloudInfo = await api.settingsSet({ customBaseUrl: addr.value }); delete modelCache.custom; rerender(); });
     const row = el('div', 'prow');
-    row.append(el('span', 'plabel', 'Address'), addr);
-    card.append(row);
+    row.append(addr);
+    right.append(row);
   }
 
   const keyRow = el('div', 'prow');
   const key = el('input');
   key.type = 'password'; key.autocomplete = 'off'; key.spellcheck = false;
-  key.placeholder = p.hasKey ? 'A key is saved. Paste a new one to replace it.' : p.keyOptional ? 'API key (leave empty if the service needs none)' : 'Paste your API key';
-  const save = el('button', 'ghost', 'Save key');
+  key.placeholder = p.hasKey ? 'Key saved. Paste to replace' : p.keyOptional ? 'Key (optional)' : 'Paste API key';
+  const save = el('button', 'ghost', 'Save');
   save.onclick = () => run(async () => {
     if (!key.value.trim()) return say('Paste a key first.', true);
     const r = await api.cloudSetKey(p.id, key.value);
@@ -137,8 +140,8 @@ function providerCard(p, rerender) {
     if (!r.saved) notice('This computer has no secure storage for keys, so the key is kept only until you close Spark.');
   });
   key.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
-  keyRow.append(el('span', 'plabel', 'Key'), key, save);
-  card.append(keyRow);
+  keyRow.append(key, save);
+  right.append(keyRow);
 
   const links = el('div', 'prow plinks');
   if (p.signIn) {
@@ -175,7 +178,7 @@ function providerCard(p, rerender) {
     });
     links.append(b);
   }
-  if (links.childElementCount) card.append(links);
+  if (links.childElementCount) right.append(links);
 
   if (p.hasKey || (p.keyOptional && (p.id !== 'custom' || cloudInfo.settings.customBaseUrl))) {
     const row = el('div', 'prow');
@@ -204,8 +207,8 @@ function providerCard(p, rerender) {
     });
     reload.onclick = () => load(true);
     fillModels(select, p, modelCache[p.id] || (p.model ? [{ id: p.model, name: p.model }] : []));
-    row.append(el('span', 'plabel', 'Model'), select, reload);
-    card.append(row);
+    row.append(select, reload);
+    right.append(row);
     load(false);
   }
   card.append(msg);
@@ -234,6 +237,7 @@ function renderLocalSettings(box) {
     };
     box.append(field('Run AI models on this computer', hw, c));
     const pick = el('select');
+    pick.hidden = true;
     for (const s of cloudInfo.localSets) {
       const o = el('option', null, `${s.name}: ${s.coderName}${s.fits ? (s.installed ? '' : ` (${gbOf(s.downloadBytes)} download)`) : ` (needs ${s.needsGB} GB)`}`);
       o.value = s.id;
@@ -247,8 +251,23 @@ function renderLocalSettings(box) {
       syncMode();
       notice(`Switched to the ${chosen.name} set. The models are being swapped${chosen.installed ? '' : `; use the Download button at the top of the Assistant panel to fetch it (${gbOf(chosen.downloadBytes)})`}.`);
     };
-    box.append(field('Model set', 'Swift is quicker per task. Thorough checks its own work and is slower.', pick));
-    for (const s of cloudInfo.localSets) box.append(el('div', 'shint tierline', `${s.name}: ${s.summary}`));
+    box.append(pick);
+    box.append(el('div', 'ssection', 'Model set'));
+    const opts = el('div', 'woptions');
+    for (const s of cloudInfo.localSets) {
+      const row = el('button', `woption${(cloudInfo.localSet || 'swift') === s.id ? ' on' : ''}`);
+      row.type = 'button';
+      row.disabled = !s.fits;
+      const text = el('div', 'woption-text');
+      const hd = el('div', 'woption-head');
+      hd.append(el('span', 'woption-title', s.name));
+      text.append(hd, el('div', 'woption-desc', s.short || s.summary));
+      text.append(el('div', 'woption-detail', `Orchestrator + ${s.coderName} · ${!s.fits ? `needs ${s.needsGB} GB of GPU memory` : s.installed ? 'downloaded' : `${gbOf(s.downloadBytes)} download`}`));
+      row.append(el('i', 'wradio'), text);
+      row.onclick = async () => { if (pick.value === s.id) return; pick.value = s.id; await pick.onchange(); openSettings('local'); };
+      opts.append(row);
+    }
+    box.append(opts);
   } else {
     box.append(el('div', 'shint', `${hw} The local model sets need ${cloudInfo.localNeedsGB} GB or more, so they are not available here; use a cloud provider below.`));
   }
@@ -303,6 +322,7 @@ function closeWizard() { $('wizard').hidden = true; }
 function showWizard(step = 'check') {
   const box = $('wizard-box');
   box.textContent = '';
+  box.className = '';
   const h = (text) => box.append(el('div', 'wtitle', text));
   const p = (text, cls) => box.append(el('p', cls || null, text));
   const actions = el('div', 'wactions');
@@ -318,62 +338,57 @@ function showWizard(step = 'check') {
   const hw = cloudInfo.hardware;
 
   if (step === 'check') {
-    h('Welcome to Spark');
-    p('Spark can run AI models on your own computer, or use models from a cloud provider. Here is what this computer can do.');
+    // Two columns: what this is and what the computer has on the left, the choices on the right.
+    box.classList.add('wsplit');
+    const intro = el('div', 'wintro');
+    intro.append(el('div', 'wtitle', 'Set up Spark'));
+    intro.append(el('p', 'muted', 'Run models on this computer, or connect a cloud provider. You can change this any time in Settings.'));
     const anyLocal = cloudInfo.localSets.some((s) => s.fits);
-    const result = el('div', `wcheck ${anyLocal ? 'ok' : 'warn'}`);
-    result.append(el('div', 'wcheck-title', anyLocal ? 'This computer can run AI models locally' : 'This computer cannot run the local models'));
-    result.append(el('div', null, `Found about ${hw.gb} GB of GPU memory (${hw.source}).`));
-    box.append(result);
-    p('Choose how the assistant should run. You can change this any time in Settings, and use local and cloud side by side.', 'muted');
+    const found = el('div', 'wfound');
+    found.title = `How this was measured: ${hw.source}`;
+    found.append(el('div', 'wfound-label', 'Detected on this computer'));
+    const metric = el('div', 'wfound-metric');
+    metric.append(el('span', 'wfound-num', `${hw.gb} GB`), el('span', 'muted', 'GPU memory'));
+    found.append(metric);
+    if (!anyLocal) found.append(el('div', 'wfound-note', `The local models need ${cloudInfo.localNeedsGB} GB or more, so this computer uses cloud models.`));
+    intro.append(found);
 
-    const choices = el('div', 'wchoices');
-    const card = ({ title, tag, lines, disabled, primary, onPick }) => {
-      const c = el('button', `wchoice${primary ? ' rec' : ''}`);
-      c.type = 'button';
-      c.disabled = !!disabled;
-      const top = el('div', 'wchoice-top');
-      top.append(el('span', 'wchoice-title', title));
-      if (tag) top.append(el('span', `wchoice-tag${primary ? ' rec' : ''}`, tag));
-      c.append(top);
-      for (const line of lines) c.append(el('div', 'wchoice-line', line));
-      c.onclick = onPick;
-      choices.append(c);
+    const side = el('div', 'wside');
+    const options = el('div', 'woptions');
+    let picked = cloudInfo.recommended;
+    const rows = [];
+    const cont = el('button', 'primary', 'Continue');
+    const option = ({ id, title, desc, detail, disabled }) => {
+      const row = el('button', 'woption');
+      row.type = 'button';
+      row.disabled = !!disabled;
+      const text = el('div', 'woption-text');
+      const head = el('div', 'woption-head');
+      head.append(el('span', 'woption-title', title));
+      if (cloudInfo.recommended === id) head.append(el('span', 'woption-rec', 'Recommended'));
+      text.append(head, el('div', 'woption-desc', desc));
+      if (detail) text.append(el('div', 'woption-detail', detail));
+      row.append(el('i', 'wradio'), text);
+      row.onclick = () => { picked = id; for (const r of rows) r.row.classList.toggle('on', r.id === id); };
+      row.ondblclick = () => cont.click();
+      rows.push({ id, row });
+      options.append(row);
     };
     // Most capable first.
     for (const s of [...cloudInfo.localSets].reverse()) {
-      const state = !s.fits
-        ? `Needs ${s.needsGB} GB of GPU memory; this computer has ${hw.gb} GB.`
-        : s.installed ? 'Already downloaded on this computer.' : `${gbOf(s.downloadBytes)} download.`;
-      card({
-        title: `${s.name}: local`,
-        tag: cloudInfo.recommended === s.id ? 'Recommended' : !s.fits ? 'Not available' : '',
-        lines: [s.summary, `Coder: ${s.coderName}. ${state}`, 'Runs on this computer. Nothing is sent anywhere, and it costs nothing to use.'],
-        disabled: !s.fits,
-        primary: cloudInfo.recommended === s.id,
-        onPick: async () => {
-          cloudInfo = await api.settingsSet({ localModels: true, localAutocomplete: true, localSet: s.id });
-          if (s.installed) return finish();
-          setTimeout(() => api.serversDownload(), 2500); // once the model list has been swapped in
-          showWizard('local');
-        },
-      });
+      const state = !s.fits ? `needs ${s.needsGB} GB of GPU memory` : s.installed ? 'already downloaded' : `${gbOf(s.downloadBytes)} download`;
+      option({ id: s.id, title: s.name, desc: s.short || s.summary, detail: `Orchestrator + ${s.coderName} · ${state}`, disabled: !s.fits });
     }
-    card({
-      title: 'Cloud',
-      tag: cloudInfo.recommended === 'cloud' ? 'Recommended' : '',
-      lines: ['Use a model from Anthropic, OpenAI, Google, OpenRouter or your own service, through your own account.', 'Works on any computer. Your messages and the code the assistant reads are sent to that provider, and your account there is charged.'],
-      primary: cloudInfo.recommended === 'cloud',
-      onPick: async () => { await applyAc(); showWizard('cloud'); },
-    });
-    box.append(choices);
+    option({ id: 'cloud', title: 'Cloud', desc: 'Anthropic, OpenAI, Google, OpenRouter or your own server. Your messages and code go to that provider, and they bill you.' });
+    for (const r of rows) r.row.classList.toggle('on', r.id === picked);
+    side.append(options);
 
     if (!anyLocal && cloudInfo.canRunAutocomplete) {
       const row = el('label', 'wopt');
       const c = el('input');
       c.type = 'checkbox'; c.id = 'wiz-ac';
-      row.append(c, el('span', null, `Also install local autocomplete: suggestions as you type, run on this computer (${gbOf(cloudInfo.autocompleteBytes)} download)`));
-      box.append(row);
+      row.append(c, el('span', null, `Also install local autocomplete, ${gbOf(cloudInfo.autocompleteBytes)}`));
+      side.append(row);
     }
     async function applyAc() {
       const c = document.getElementById('wiz-ac');
@@ -382,7 +397,24 @@ function showWizard(step = 'check') {
         setTimeout(() => api.serversDownload(), 2500);
       }
     }
-    button('Skip: just use the editor for now', 'ghost', async () => { await applyAc(); await finish(); });
+    const skip = el('button', 'ghost', 'Skip, just use the editor');
+    skip.onclick = async () => { await applyAc(); await finish(); };
+    cont.onclick = async () => {
+      cont.disabled = true;
+      try {
+        if (picked === 'cloud') { await applyAc(); return showWizard('cloud'); }
+        const s = cloudInfo.localSets.find((x) => x.id === picked);
+        cloudInfo = await api.settingsSet({ localModels: true, localAutocomplete: true, localSet: s.id });
+        if (s.installed) return await finish();
+        setTimeout(() => api.serversDownload(), 2500); // once the model list has been swapped in
+        showWizard('local');
+      } finally { cont.disabled = false; }
+    };
+    actions.append(skip, cont);
+    side.append(actions);
+    box.append(intro, side);
+    $('wizard').hidden = false;
+    return;
   } else if (step === 'local') {
     h('Downloading the local models');
     p('This is a one-time download. It carries on in the background and picks up where it left off if interrupted, so you can open the editor while it runs. The assistant is ready when the dots in the bottom bar turn green.');
@@ -393,13 +425,25 @@ function showWizard(step = 'check') {
     button('Connect a cloud provider too', 'ghost', () => showWizard('cloud'));
     button(finishLabel, 'primary', finish);
   } else {
-    h('Connect a cloud provider');
-    p('Pick a provider, connect it, and choose a model. You can change this any time in Settings.');
+    box.classList.add('wsplit');
+    const intro = el('div', 'wintro');
+    intro.append(el('div', 'wtitle', 'Connect a cloud provider'));
+    intro.append(el('p', 'muted', 'Pick a provider, paste a key, and choose a model. You can change this any time in Settings.'));
+    const found = el('div', 'wfound');
+    found.append(el('div', 'wfound-label', cloudInfo.secureStorage ? 'Keys stay on this computer' : 'No secure storage here'));
+    found.append(el('div', 'wfound-note', cloudInfo.secureStorage ? 'Stored in this computer\'s secure storage and sent only to the provider you choose.' : 'Keys you enter are kept only until you close Spark.'));
+    intro.append(found);
+    const side = el('div', 'wside');
     const list = el('div', 'plist');
-    box.append(list);
+    side.append(list);
     renderProviders(list);
     button('Back', 'ghost', () => showWizard('check'));
+    actions.append(el('span', 'spacer'));
     button(finishLabel, 'primary', finish);
+    side.append(actions);
+    box.append(intro, side);
+    $('wizard').hidden = false;
+    return;
   }
   box.append(actions);
   $('wizard').hidden = false;

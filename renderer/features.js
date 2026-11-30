@@ -646,7 +646,9 @@ function updateMeter(info) {
   const m = $('ctx-meter');
   m.textContent = `Context ${pct}%`;
   m.classList.toggle('warn', pct >= 50);
-  m.title = `This chat is using about ${info.used.toLocaleString()} of the orchestrator's ${info.limit.toLocaleString()} tokens of memory. Spark summarises the chat automatically when it passes 60%. Compact does it now.`;
+  $('ctx-fill').style.width = `${pct}%`;
+  $('ctx-bar').classList.toggle('warn', pct >= 50);
+  m.title = `This chat is using about ${info.used.toLocaleString()} of the model's ${info.limit.toLocaleString()} tokens of memory. Spark summarises the chat automatically when it passes 60%. Compact does it now.`;
   $('compact').disabled = info.turns < 1;
 }
 async function refreshContext() {
@@ -852,9 +854,9 @@ function activityBusy(b) {
   const what = turnSummary(turn);
   box.className = turn.outcome;
   $('activity-time').textContent = took;
-  setActivity(turn.outcome === 'done' ? (what ? `Done: ${what}` : 'Done')
-    : turn.outcome === 'stopped' ? (what ? `Stopped by you: ${what}` : 'Stopped by you')
-      : (what ? `Stopped by a problem: ${what}` : 'Stopped by a problem (see the message above)'));
+  setActivity(turn.outcome === 'done' ? (what ? `Done · ${what}` : 'Done')
+    : turn.outcome === 'stopped' ? (what ? `Stopped by you · ${what}` : 'Stopped by you')
+      : (what ? `Stopped by a problem · ${what}` : 'Stopped by a problem (see the message above)'));
   turn = null;
 }
 

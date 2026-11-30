@@ -9,7 +9,7 @@ const PROVIDERS = {
     kind: 'anthropic',
     keyUrl: 'https://console.anthropic.com/settings/keys',
     defaultModel: 'claude-opus-5-5',
-    note: 'API key only. Anthropic does not allow Claude subscriptions to be used in other apps.',
+    note: 'API key only. Claude subscriptions cannot be used in other apps.',
   },
   openai: {
     name: 'OpenAI',
@@ -32,14 +32,14 @@ const PROVIDERS = {
     keyUrl: 'https://openrouter.ai/keys',
     signIn: true,
     reportsCost: true,
-    note: 'Sign in or paste a key. One account gives access to models from many companies, and it reports the real cost of each request.',
+    note: 'Sign in or paste a key. One account for models from many companies, with the real cost of each request.',
   },
   custom: {
     name: 'Custom address',
     kind: 'openai',
     baseUrl: '',
     keyOptional: true,
-    note: 'Any service that speaks the OpenAI chat format, including one on your own network. The address usually ends in /v1.',
+    note: 'Any OpenAI-compatible service, including one on your own network. The address usually ends in /v1.',
   },
 };
 

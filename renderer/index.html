@@ -20,9 +20,9 @@
       <div class="pane-head">
         <span>Files</span>
         <span>
-          <button id="reveal-folder" class="ghost" title="Show this project in File Explorer" hidden>Explorer</button>
-          <button id="new-file" class="ghost" title="New file" hidden>New</button>
-          <button id="open-folder" class="ghost" title="Open a different folder (Ctrl+O)">Open</button>
+          <button id="reveal-folder" class="ghost icon" title="Show this project in File Explorer" aria-label="Show this project in File Explorer" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></button>
+          <button id="new-file" class="ghost icon" title="New file" aria-label="New file" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6"/><path d="M12 18v-6"/></svg></button>
+          <button id="open-folder" class="ghost icon" title="Open a different folder (Ctrl+O)" aria-label="Open a different folder"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg></button>
         </span>
       </div>
       <div id="tree"></div>
@@ -107,9 +107,9 @@
       <div class="pane-head">
         <span>Assistant</span>
         <span>
-          <button id="history-open" class="ghost" title="See and reopen earlier chats in this project">History</button>
-          <button id="rules-open" class="ghost" title="Open the project rules file. The AI reads it on every request.">Rules</button>
-          <button id="new-chat" class="ghost" title="Start a new conversation. The current one is kept in History.">New chat</button>
+          <button id="history-open" class="ghost icon" title="History: see and reopen earlier chats in this project" aria-label="History"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></button>
+          <button id="rules-open" class="ghost icon" title="Rules: open the project rules file. The AI reads it on every request." aria-label="Rules"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg></button>
+          <button id="new-chat" class="ghost icon" title="New chat. The current one is kept in History." aria-label="New chat"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></button>
         </span>
       </div>
       <div id="history" hidden></div>
@@ -153,15 +153,17 @@
           <label class="toggle" title="On: the orchestrator model rewrites your message into a clearer, more complete prompt, and the coder carries that out. Off: your message goes to the coder exactly as you typed it."><input type="checkbox" id="use-orch"> Orchestrator</label>
           <label class="toggle" title="Show the improved prompt and let you edit it before it goes to the coder"><input type="checkbox" id="use-review"> Review</label>
           <label class="toggle" title="Let the orchestrator reason before it writes the prompt. Slower, sometimes better."><input type="checkbox" id="think"> Think</label>
-        </div>
-        <div class="composer-row">
-          <span id="ctx-meter" title="How full this chat's memory is">Context 0%</span>
-          <span id="spend" hidden></span>
-          <button id="compact" class="ghost" title="Summarise the chat so far to free up memory and keep going" disabled>Compact</button>
           <span class="spacer"></span>
           <button id="stop" class="ghost" hidden>Stop</button>
-          <button id="send" class="primary">Send</button>
+          <button id="send" class="primary icon" title="Send (Enter)" aria-label="Send"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
         </div>
+      </div>
+      <div id="composer-foot">
+        <span id="ctx-bar"><i id="ctx-fill"></i></span>
+        <span id="ctx-meter" title="How full this chat's memory is">Context 0%</span>
+        <span id="spend" hidden></span>
+        <span class="spacer"></span>
+        <button id="compact" class="ghost" title="Summarise the chat so far to free up memory and keep going" disabled>Compact</button>
       </div>
     </aside>
   </div>

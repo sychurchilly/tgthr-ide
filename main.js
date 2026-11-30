@@ -143,7 +143,7 @@ const settingsInfo = () => {
     localSet: resolveSet(s.localSet, hardware.gb),
     recommended: recommended(hardware.gb),
     localSets: Object.entries(LOCAL_SETS).map(([id, set]) => ({
-      id, name: set.name, summary: set.summary, coderName: set.coderName, needsGB: set.needsGB,
+      id, name: set.name, summary: set.summary, short: set.short, coderName: set.coderName, needsGB: set.needsGB,
       fits: fits(id, hardware.gb),
       downloadBytes: totalBytes(set.models.filter((m) => !servers || !servers.modelPath(m))), // what is still missing
       installed: !!servers && set.models.every((m) => !!servers.modelPath(m)),
@@ -780,7 +780,7 @@ const windowChrome = () => ({
 // First run: a small window of its own that checks the computer and asks how to run models.
 // The editor only opens once this is finished.
 function createSetupWindow() {
-  setupWin = new BrowserWindow({ width: 780, height: 860, minWidth: 620, minHeight: 600, center: true, ...windowChrome() });
+  setupWin = new BrowserWindow({ width: 1120, height: 720, minWidth: 720, minHeight: 560, center: true, ...windowChrome() });
   setupWin.once('ready-to-show', () => setupWin.show());
   setupWin.on('closed', () => { setupWin = null; });
   setupWin.webContents.on('will-navigate', (e) => e.preventDefault());
