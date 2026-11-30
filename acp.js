@@ -413,7 +413,17 @@ class AcpAgent {
     const cancel = () => this.notify('session/cancel', { sessionId: this.sessionId });
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      const r = await this.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] });
+      let r;
+      try { r = await this.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }); }
+      catch (err) {
+        if (err.code === -32000 || /authentication required|not (logged|signed) in|please (log|sign) in|unauthori[sz]ed/i.test(String(err.message))) {
+          const e = new Error(`${this.spec.name} is not signed in.`);
+          e.notSignedIn = this.id;
+          this.dispose(); // start afresh once they have signed in
+          throw e;
+        }
+        throw err;
+      }
       await this.work; // let the last updates finish
       await this.catchUp();
       return (r && r.stopReason) || 'end_turn';
@@ -615,7 +625,11 @@ async function accountStatus(id, cwd, version) {
       if (err.code === -32000 || AUTH_NEEDED.test(String(err.message))) signedIn = false;
       else { signedIn = false; problem = String(err.message || err).slice(0, 200); }
     }
-    const account = signedIn ? await accountInfo(id).catch(() => null) : null;
+    let account = signedIn ? await accountInfo(id).catch(() => null) : null;
+    // Claude's connector opens a session even when nobody is signed in; its own status command is the
+    // reliable answer. Without this, a new computer showed "Signed in" and then failed on first use.
+    if (id === 'claude' && signedIn && !account) signedIn = false;
+    if (!signedIn) account = null;
     return { id, installed: true, signedIn, problem, signInHere: !!ownSignIn(methods), account };
   } catch (err) {
     return { id, installed: true, signedIn: false, problem: String(err.message || err).slice(0, 200), signInHere: false };

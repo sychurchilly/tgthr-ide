@@ -579,6 +579,7 @@ class Agent {
       if (gen !== this.gen) return;
       this.emit({ type: 'changes', files: this.listChanges() });
       if (signal.aborted) this.emit({ type: 'stopped' });
+      else if (err && err.notSignedIn) this.emit({ type: 'error', message: `${err.message} Signing you in now: finish in your browser, then send your message again.`, notSignedIn: err.notSignedIn });
       else this.emit({ type: 'error', message: String(err && err.message ? err.message : err) });
     } finally {
       if (gen === this.gen) this.busy = false;

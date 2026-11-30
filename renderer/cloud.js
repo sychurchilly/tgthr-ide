@@ -807,7 +807,17 @@ async function initCloud() {
   // The context meter also carries this chat's usage totals.
   const baseMeter = updateMeter;
   window.updateMeter = function meterAndSpend(info) { baseMeter(info); updateSpend(info && info.spend); };
-  api.onAgentEvent((e) => { if (e.type === 'usage') updateSpend(e.total); });
+  api.onAgentEvent((e) => {
+    if (e.type === 'usage') updateSpend(e.total);
+    // A plan turned out not to be signed in: correct the menu and start its sign-in straight away.
+    if (e.type === 'error' && e.notSignedIn) {
+      const a = agents.find((x) => x.id === e.notSignedIn);
+      if (!a) return;
+      accountState[a.id] = { signedIn: false };
+      syncMode();
+      linkAgent(a, () => syncMode()).then((ok) => { if (ok) notice(`${a.name} is signed in. Send your message again.`); });
+    }
+  });
 
   // Hide status-bar entries for local models that are not in use on this computer.
   const showLocalDots = async () => {
