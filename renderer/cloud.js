@@ -117,23 +117,81 @@ async function useCloudProvider(p) {
   } catch (e) { notice(cleanError(e), 'error'); }
 }
 
+// ---------- Settings > Accounts: link the coding agents you already pay for ----------
+const accountState = {}; // agent id -> last known status
+
+// Run a command in Spark's own terminal, where the tool's sign-in or install takes place.
+async function runInTerminal(command) {
+  closeSettings();
+  await window.__ui.toggleTerminal(true);
+  setTimeout(() => api.termInput(`${command}\r`), 900);
+}
+
+function renderAccounts(box) {
+  box.append(el('div', 'shint sintro', 'Use the plans you already have. Each agent signs in on its maker\'s own page; Spark starts it and never sees or stores your login.'));
+  const list = el('div', 'acct-list');
+  box.append(list);
+  const draw = () => {
+    list.textContent = '';
+    for (const a of agents) {
+      const st = accountState[a.id] || {};
+      const row = el('div', 'acct');
+      const text = el('div', 'acct-text');
+      const head = el('div', 'acct-head');
+      const state = !a.installed ? ['Not installed', '']
+        : st.checking ? ['Checking…', '']
+          : st.working ? [st.working, '']
+            : st.signedIn ? ['● Signed in', 'ok']
+              : st.signedIn === false ? ['Not signed in', ''] : ['', ''];
+      head.append(el('span', 'acct-name', a.name), el('span', `acct-state ${state[1]}`, state[0]));
+      text.append(head, el('div', 'shint', st.problem ? st.problem : `${a.maker} account`));
+      const actions = el('div', 'acct-actions');
+      const btn = (label, cls, fn) => { const b = el('button', cls, label); b.onclick = () => fn().catch((e) => { accountState[a.id] = { ...(accountState[a.id] || {}), working: '', problem: cleanError(e) }; draw(); }); actions.append(b); return b; };
+      if (!a.installed) {
+        const needsNode = a.missing.includes('npx');
+        if (a.install && !needsNode) btn('Install', 'primary', async () => { await runInTerminal(a.install); notice(`Installing ${a.name} in the terminal. When it finishes, open Settings > Accounts again to sign in.`); });
+        else btn(needsNode ? 'Get Node.js' : 'How to install', 'primary', () => api.openExternal(needsNode ? 'https://nodejs.org' : a.installUrl));
+      } else if (st.signedIn) {
+        btn('Use', 'ghost', async () => { closeSettings(); await useAgent(a); });
+        btn('Check again', 'ghost', () => check(a, true));
+      } else if (!st.checking && !st.working) {
+        btn('Sign in', 'primary', async () => {
+          accountState[a.id] = { ...st, working: `Waiting for you to sign in on ${a.maker}'s page…`, problem: '' };
+          draw();
+          const r = await api.acpSignIn(a.id);
+          if (r && r.terminal) {
+            accountState[a.id] = { signedIn: false, problem: '' };
+            await runInTerminal(r.terminal);
+            notice(`${a.name} is signing in from the terminal. Follow its steps, then open Settings > Accounts to confirm.`);
+            return;
+          }
+          accountState[a.id] = { signedIn: true };
+          draw();
+        });
+        btn('Check again', 'ghost', () => check(a, true));
+      }
+      row.append(text, actions);
+      list.append(row);
+    }
+  };
+  const check = async (a, force) => {
+    if (!a.installed || (accountState[a.id] && accountState[a.id].checking)) return;
+    if (!force && accountState[a.id] && accountState[a.id].signedIn !== undefined) return;
+    accountState[a.id] = { checking: true };
+    draw();
+    try { accountState[a.id] = await api.acpStatus(a.id); } catch (e) { accountState[a.id] = { signedIn: false, problem: cleanError(e) }; }
+    if (list.isConnected) draw();
+  };
+  refreshAgents().then(() => { draw(); for (const a of agents) check(a, false); });
+  draw();
+}
+
 function rememberAgentMode(mode) { try { if (mode) localStorage.setItem('spark.agentMode', mode); else localStorage.removeItem('spark.agentMode'); } catch { /* not remembered */ } }
 
 // Use an installed agent. The first time, say plainly where messages and code go.
 async function useAgent(a) {
   if (!a.installed) {
-    const needsNode = a.missing.includes('npx');
-    const copy = await uiConfirm({
-      title: `${a.name} is not set up yet`,
-      body: [
-        needsNode && a.missing.length === 1 ? 'It needs Node.js on this computer. Install it from nodejs.org, then reopen Spark.' : `Install it, then sign in once: ${a.install}`,
-        `After installing, run "${a.login}" in the terminal and sign in with your own ${a.maker} account. Spark never sees your login.`,
-      ],
-      ok: 'Copy the install command',
-      cancel: 'Close',
-    });
-    if (copy) { try { await api.copyText(a.install); notice('Copied. Paste it into the terminal (Ctrl+`).'); } catch { /* clipboard unavailable */ } }
-    return;
+    return openSettings('accounts'); // installing and signing in happen there
   }
   let seen = {};
   try { seen = JSON.parse(localStorage.getItem('spark.agentsSeen') || '{}') || {}; } catch { seen = {}; }
@@ -185,7 +243,12 @@ async function openModelMenu(ev) {
   const more = el('button', 'mm-row mm-more');
   more.append(el('span', 'mm-title', connected.length ? 'Manage models' : 'Connect a cloud model'));
   more.onclick = () => { closeModelMenu(); openSettings(connected.length && cloudInfo.canRunLocal ? 'local' : 'cloud'); };
+  const acct = el('button', 'mm-row mm-more');
+  acct.append(el('span', 'mm-title', 'Sign in to an agent'));
+  acct.onclick = () => { closeModelMenu(); openSettings('accounts'); };
+
   menu.append(more);
+  menu.append(acct);
   document.body.append(menu);
   // Sits just above the button, kept inside the window.
   const r = $('model-chip').getBoundingClientRect();

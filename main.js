@@ -586,6 +586,14 @@ function registerIpc() {
   // New chat: the current one is kept in the history.
   ipcMain.handle('agent:reset', () => { need(); acp.disposeAll(); startNewChat(); return true; });
   ipcMain.handle('acp:list', () => acp.listAgents());
+  // Checks and sign-ins run in a scratch folder, never in the user's project.
+  const agentScratch = () => { const d = userDir('agent-check'); fs.mkdirSync(d, { recursive: true }); return d; };
+  ipcMain.handle('acp:status', (_e, id) => acp.accountStatus(String(id), agentScratch(), app.getVersion()));
+  ipcMain.handle('acp:signIn', async (_e, id) => {
+    const r = await acp.signIn(String(id), agentScratch(), app.getVersion());
+    if (win && !win.isDestroyed()) { win.show(); win.focus(); }
+    return r;
+  });
   ipcMain.handle('chats:list', () => (session ? chatList() : []));
   ipcMain.handle('chats:open', (_e, id) => {
     need();

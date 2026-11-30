@@ -81,6 +81,8 @@ contextBridge.exposeInMainWorld('spark', {
   checkSet: call('check:set'),
   checkRun: call('check:run'),
   acpList: call('acp:list'),
+  acpStatus: call('acp:status'),
+  acpSignIn: call('acp:signIn'),
   setupFinish: call('setup:finish'),
   onTermExit: (cb) => ipcRenderer.on('term:exit', () => cb()),
 });

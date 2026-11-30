@@ -1,5 +1,5 @@
 'use strict';
-/* global cleanModelName, uiConfirm, iconSvg, fileKind, renderLocalSettings, renderCloudSettings, showWizard, monaco, $, api, el, editor, term, aterm, tabs, activePath, review, hasFolder, pendingChanges, notice, cleanError,
+/* global cleanModelName, uiConfirm, iconSvg, fileKind, renderAccounts, renderLocalSettings, renderCloudSettings, showWizard, monaco, $, api, el, editor, term, aterm, tabs, activePath, review, hasFolder, pendingChanges, notice, cleanError,
    openFile, closeTab, saveTab, isDirty, activate, refreshTree, renderTabs, showMenu, projectFiles, filesChanged,
    keepChange, undoChange, fitTerminal, atermFit, updateSaveUi, toggleHistory, saveUi, syncModeUi, openFolder, showCenter */
 
@@ -185,7 +185,8 @@ const SETTINGS_PAGES = [
   ['general', 'General', 'Look, editor and project folder'],
   ['assistant', 'Assistant', 'How your messages are handled'],
   ['local', 'Local models', 'Models that run on this computer'],
-  ['cloud', 'Cloud providers', 'Accounts and API keys'],
+  ['accounts', 'Accounts', 'Sign in to the coding agents you use'],
+  ['cloud', 'Cloud providers', 'API keys'],
   ['updates', 'Updates', 'Get the newest version of Spark'],
   ['advanced', 'Advanced', 'Temperature, logs and setup'],
 ];
@@ -265,6 +266,8 @@ async function openSettings(page) {
     }
   } else if (settingsPage === 'local') {
     renderLocalSettings(body);
+  } else if (settingsPage === 'accounts') {
+    renderAccounts(body);
   } else if (settingsPage === 'cloud') {
     renderCloudSettings(body);
   } else if (settingsPage === 'updates') {

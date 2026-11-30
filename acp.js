@@ -15,7 +15,8 @@ const AGENTS = {
     needs: ['claude', 'npx'],
     command: (found) => ({ cmd: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'], env: { CLAUDE_CODE_EXECUTABLE: found.claude } }),
     install: 'npm install -g @anthropic-ai/claude-code',
-    login: 'claude',
+    login: 'claude auth login',
+    installUrl: 'https://claude.com/product/claude-code',
     loginHint: 'Run "claude" in the terminal and sign in with your Claude account, then send your message again.',
     sendsTo: 'Anthropic',
   },
@@ -23,7 +24,8 @@ const AGENTS = {
     name: 'Codex', maker: 'OpenAI',
     needs: ['npx'],
     command: () => ({ cmd: 'npx', args: ['-y', '@agentclientprotocol/codex-acp'] }),
-    install: 'Codex is fetched automatically the first time. It needs Node.js: https://nodejs.org',
+    install: '',
+    installUrl: 'https://nodejs.org',
     login: 'npx -y @openai/codex login',
     loginHint: 'Run "npx -y @openai/codex login" in the terminal and sign in with ChatGPT, then send your message again.',
     sendsTo: 'OpenAI',
@@ -41,7 +43,8 @@ const AGENTS = {
     name: 'Kimi Code', maker: 'Moonshot AI',
     needs: ['kimi'],
     command: () => ({ cmd: 'kimi', args: ['acp'] }),
-    install: 'See the install steps at https://www.kimi.com/code/docs/en/',
+    install: '',
+    installUrl: 'https://www.kimi.com/code/docs/en/',
     login: 'kimi',
     loginHint: 'Run "kimi" in the terminal and use /login, then send your message again.',
     sendsTo: 'Moonshot AI',
@@ -76,7 +79,7 @@ function which(program) {
 function listAgents() {
   return Object.entries(AGENTS).map(([id, a]) => {
     const missing = a.needs.filter((n) => !which(n));
-    return { id, name: a.name, maker: a.maker, installed: missing.length === 0, missing, install: a.install, login: a.login, sendsTo: a.sendsTo };
+    return { id, name: a.name, maker: a.maker, installed: missing.length === 0, missing, install: a.install, installUrl: a.installUrl || '', login: a.login, sendsTo: a.sendsTo };
   });
 }
 
@@ -359,9 +362,9 @@ class AcpAgent {
       if (!(err.code === -32000 || AUTH_NEEDED.test(String(err.message)))) throw err;
       // Not signed in. Some agents can start their own sign-in (a browser window); others need the terminal.
       const own = methods.find((m) => m.type !== 'terminal');
-      if (!own) throw new Error(`${this.spec.name} is not signed in. ${this.spec.loginHint}`);
+      if (!own) throw new Error(`${this.spec.name} is not signed in. Open Settings > Accounts and choose Sign in.`);
       try { await this.request('authenticate', { methodId: own.id }, 300000); s = await open(); }
-      catch { throw new Error(`${this.spec.name} is not signed in. ${this.spec.loginHint}`); }
+      catch { throw new Error(`${this.spec.name} is not signed in. Open Settings > Accounts and choose Sign in.`); }
     }
     this.sessionId = s.sessionId;
   }
@@ -394,6 +397,52 @@ class AcpAgent {
   }
 }
 
+// ----- accounts: is the agent signed in, and starting its own sign-in -----
+const INIT = (version) => ({ protocolVersion: 1, clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false }, clientInfo: { name: 'spark', title: 'Spark', version } });
+// A sign-in the agent can carry out itself (it opens the browser), as opposed to an API key or a terminal step.
+const ownSignIn = (methods) => (methods || []).find((m) => m && m.type !== 'terminal' && !/api.?key|gateway|custom/i.test(`${m.id} ${m.name || ''}`)) || null;
+
+async function accountStatus(id, cwd, version) {
+  const spec = AGENTS[id];
+  if (!spec) throw new Error('Unknown agent.');
+  const missing = spec.needs.filter((n) => !which(n));
+  if (missing.length) return { id, installed: false, missing };
+  const a = new AcpAgent(id, cwd, version);
+  try {
+    a.start();
+    const init = await a.request('initialize', INIT(version), 150000);
+    const methods = Array.isArray(init && init.authMethods) ? init.authMethods : [];
+    let signedIn = true;
+    let problem = '';
+    try { await a.request('session/new', { cwd, mcpServers: [] }, 120000); }
+    catch (err) {
+      if (err.code === -32000 || AUTH_NEEDED.test(String(err.message))) signedIn = false;
+      else { signedIn = false; problem = String(err.message || err).slice(0, 200); }
+    }
+    return { id, installed: true, signedIn, problem, signInHere: !!ownSignIn(methods) };
+  } catch (err) {
+    return { id, installed: true, signedIn: false, problem: String(err.message || err).slice(0, 200), signInHere: false };
+  } finally { a.dispose(); }
+}
+
+// Start the agent's own sign-in. Where the agent can do it itself, it opens the vendor's page in
+// the browser and this resolves once that finishes. Otherwise the caller runs the returned command
+// in the terminal, which is that tool's own sign-in too. Spark never sees the login either way.
+async function signIn(id, cwd, version) {
+  const spec = AGENTS[id];
+  if (!spec) throw new Error('Unknown agent.');
+  const a = new AcpAgent(id, cwd, version);
+  try {
+    a.start();
+    const init = await a.request('initialize', INIT(version), 150000);
+    const m = ownSignIn(Array.isArray(init && init.authMethods) ? init.authMethods : []);
+    if (!m) return { terminal: spec.login };
+    await a.request('authenticate', { methodId: m.id }, 10 * 60 * 1000);
+    await a.request('session/new', { cwd, mcpServers: [] }, 120000);
+    return { signedIn: true };
+  } finally { a.dispose(); }
+}
+
 // One running agent per kind; a new chat or a different folder starts a fresh one.
 const running = new Map();
 function getAgent(id, root, clientVersion) {
@@ -405,4 +454,4 @@ function getAgent(id, root, clientVersion) {
 }
 function disposeAll() { for (const a of running.values()) a.dispose(); running.clear(); }
 
-module.exports = { AGENTS, listAgents, getAgent, disposeAll };
+module.exports = { AGENTS, listAgents, getAgent, disposeAll, accountStatus, signIn };

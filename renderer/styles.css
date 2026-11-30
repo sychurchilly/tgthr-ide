@@ -894,3 +894,15 @@ body.theme-light .dlg-back { background: rgba(30, 40, 60, 0.3); }
 .row.active .ficon { color: var(--accent); }
 .row.dir .fi-open, .row.dir.open .fi-closed { display: none; }
 .row.dir.open .fi-open { display: block; }
+
+/* ---------- settings: accounts ---------- */
+.acct-list { display: flex; flex-direction: column; }
+.acct { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.acct-text { flex: 1; min-width: 0; }
+.acct-head { display: flex; align-items: baseline; gap: 10px; }
+.acct-name { font-size: 14px; font-weight: 600; }
+.acct-state { font-size: 12px; color: var(--muted); }
+.acct-state.ok { color: var(--green); }
+.acct-actions { flex: none; display: flex; gap: 6px; }
+.acct-actions button { padding: 5px 14px; }
+.mm-more + .mm-more { margin-top: 0; border-top: 0; }
