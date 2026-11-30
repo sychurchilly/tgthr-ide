@@ -220,27 +220,6 @@ function signInOpenRouter() {
 
 // ----- new versions: look at the project's releases page, and tell the user if there is one -----
 const repoSlug = () => { try { return String(require('./package.json').repository || '').replace(/^github:/, ''); } catch { return ''; } };
-function isNewer(a, b) {
-  const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
-  return false;
-}
-async function checkForUpdate() {
-  const slug = repoSlug();
-  if (!slug || !app.isPackaged) return;
-  try {
-    const r = await fetch(`https://api.github.com/repos/${slug}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(8000) });
-    if (!r.ok) return;
-    const j = await r.json();
-    const latest = String(j.tag_name || '').replace(/^v/, '');
-    if (latest && isNewer(latest, app.getVersion())) {
-      updateInfo = { version: latest, url: String(j.html_url || `https://github.com/${slug}/releases/latest`) };
-      toWindow('update', updateInfo);
-    }
-  } catch { /* offline, or no releases yet */ }
-}
-
 const TITLEBAR = {
   dark: { color: '#0d0e10', symbolColor: '#8b919c', height: 40 },
   light: { color: '#ffffff', symbolColor: '#5f6672', height: 40 },
@@ -254,6 +233,68 @@ function applyTitlebar(theme) {
 
 function toWindow(channel, payload) {
   for (const w of [win, setupWin]) if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
+}
+
+const updater = require('./updater');
+const isNewer = updater.isNewer;
+const currentVersion = () => process.env.SPARK_FAKE_VERSION || app.getVersion();
+
+// What the Updates page shows. state: idle | checking | current | available | downloading | ready | installing | error
+let update = { state: 'idle' };
+let updateAbort = null;
+function setUpdate(patch) {
+  update = { ...update, ...patch };
+  updateInfo = update.latest && update.newer ? { version: update.latest, url: update.url } : null;
+  toWindow('update:status', update);
+  toWindow('update', updateInfo);
+  return update;
+}
+
+async function checkForUpdate(manual = false) {
+  if (!manual && !app.isPackaged) return update;
+  if (update.state === 'downloading' || update.state === 'installing') return update;
+  setUpdate({ state: 'checking', message: '' });
+  try {
+    const r = await updater.check(repoSlug(), currentVersion());
+    return setUpdate({ ...r, state: r.newer ? 'available' : 'current', checkedAt: Date.now(), file: null });
+  } catch (err) {
+    // A background check that fails stays quiet; one the user asked for says why.
+    return setUpdate({ state: manual ? 'error' : 'idle', message: manual ? err.message : '' });
+  }
+}
+
+async function downloadUpdate() {
+  if (update.state === 'downloading') return update;
+  if (!update.newer || !update.asset) throw new Error('There is no installer for this kind of computer in the latest release. Use the release page instead.');
+  updateAbort = new AbortController();
+  setUpdate({ state: 'downloading', received: 0, message: '' });
+  try {
+    let last = 0;
+    const file = await updater.download(update.asset, userDir('updates'), (received) => {
+      if (Date.now() - last < 400) return;
+      last = Date.now();
+      setUpdate({ received });
+    }, updateAbort.signal);
+    return setUpdate({ state: 'ready', file, received: update.asset.bytes });
+  } catch (err) {
+    return setUpdate({ state: 'error', message: err.message });
+  }
+}
+
+async function installUpdate() {
+  if (update.state !== 'ready' || !update.file || !fs.existsSync(update.file)) throw new Error('Download the update first.');
+  if (agent?.busy) throw new Error('The assistant is still working. Wait for it to finish, or stop it, then install.');
+  saveSessionNow();
+  setUpdate({ state: 'installing' });
+  try {
+    const r = await updater.install(update.file, { shell, appImagePath: process.env.APPIMAGE });
+    if (r.next === 'quit') setTimeout(() => app.quit(), 600);
+    else if (r.next === 'relaunch') { app.relaunch({ execPath: process.env.APPIMAGE }); setTimeout(() => app.quit(), 300); }
+    else setUpdate({ state: 'ready', message: r.message });
+    return update;
+  } catch (err) {
+    return setUpdate({ state: 'error', message: `Could not start the installer: ${err.message}` });
+  }
 }
 
 // ---------- sessions: chat, proposed edits and open tabs, saved per folder ----------
@@ -708,6 +749,13 @@ function registerIpc() {
   ipcMain.handle('servers:cancel', () => { servers.cancelDownload(); });
   ipcMain.handle('servers:retry', () => { servers.retry(); });
 
+  // ----- updates -----
+  ipcMain.handle('update:get', () => ({ ...update, current: currentVersion() }));
+  ipcMain.handle('update:check', () => checkForUpdate(true));
+  ipcMain.handle('update:download', () => downloadUpdate());
+  ipcMain.handle('update:cancel', () => { updateAbort?.abort(); return update; });
+  ipcMain.handle('update:install', () => installUpdate());
+
   // The setup window has finished: open the editor, then close setup.
   ipcMain.handle('setup:finish', () => {
     saveState({ settings: { ...getSettings(), setupDone: true } });
@@ -853,6 +901,7 @@ if (!app.requestSingleInstanceLock()) {
     sensors = new Sensors((snapshot) => toWindow('sensors', snapshot));
     sensors.start();
     checkForUpdate();
+    setInterval(() => checkForUpdate(), 6 * 60 * 60 * 1000).unref(); // look again a few times a day
   });
 
   app.on('window-all-closed', () => app.quit());

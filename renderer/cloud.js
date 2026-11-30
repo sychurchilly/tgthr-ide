@@ -437,8 +437,8 @@ async function initCloud() {
     if (!u) { b.hidden = true; return; }
     b.hidden = false;
     b.textContent = `Update available: ${u.version}`;
-    b.title = 'Open the download page for the new version';
-    b.onclick = () => api.openExternal(u.url).catch((e) => notice(cleanError(e), 'error'));
+    b.title = 'See the new version and install it';
+    b.onclick = () => openSettings('updates');
   };
   api.onUpdate(showUpdate);
   showUpdate(cloudInfo.update);

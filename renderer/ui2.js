@@ -109,12 +109,84 @@ function mirrorOf(getState, toggle) {
   return c;
 }
 
+// ---------- Settings > Updates: check GitHub, download the installer, install it ----------
+
+let updateBox = null;
+let updateWatched = false;
+const mb = (bytes) => `${Math.round((bytes || 0) / 1e6)} MB`;
+
+function drawUpdates(u) {
+  if (!updateBox || !updateBox.isConnected || !u) return;
+  updateBox.textContent = '';
+  const run = (fn) => async () => { try { drawUpdates(await fn()); } catch (e) { notice(cleanError(e), 'error'); } };
+  const btn = (label, cls, fn) => { const b = el('button', cls, label); b.onclick = run(fn); return b; };
+  const card = el('div', `ucard ${u.state}`);
+  const title = el('div', 'utitle');
+  const line = el('div', 'uline');
+  const actions = el('div', 'uactions');
+  card.append(title, line);
+
+  if (u.state === 'checking') {
+    title.textContent = 'Checking for a new version…';
+  } else if (u.state === 'available') {
+    title.textContent = `Spark ${u.latest} is available`;
+    line.textContent = u.asset
+      ? `You have ${u.current}. The download is ${mb(u.asset.bytes)}. Spark closes, installs the new version and opens again; your chats and settings are kept.`
+      : `You have ${u.current}. This release has no installer for this kind of computer, so get it from the release page.`;
+    if (u.asset) actions.append(btn('Download and install', 'primary', api.updateDownload));
+  } else if (u.state === 'downloading') {
+    const pct = u.asset && u.asset.bytes ? Math.min(100, ((u.received || 0) / u.asset.bytes) * 100) : 0;
+    title.textContent = `Downloading Spark ${u.latest}`;
+    line.textContent = `${Math.floor(pct)}% of ${mb(u.asset.bytes)}`;
+    const bar = el('div', 'wpbar');
+    const fill = el('i');
+    fill.style.width = `${pct}%`;
+    bar.append(fill);
+    card.append(bar);
+    actions.append(btn('Cancel', 'ghost', api.updateCancel));
+  } else if (u.state === 'ready') {
+    title.textContent = `Spark ${u.latest} is ready to install`;
+    line.textContent = u.message || 'The download was checked against the published file. Spark will close, install, and open again.';
+    actions.append(btn('Install and restart', 'primary', api.updateInstall));
+  } else if (u.state === 'installing') {
+    title.textContent = 'Starting the installer…';
+    line.textContent = 'Spark is about to close.';
+  } else if (u.state === 'error') {
+    title.textContent = 'The update did not go through';
+    line.textContent = u.message || 'Something went wrong.';
+    actions.append(btn('Try again', 'primary', u.newer && u.asset ? api.updateDownload : api.updateCheck));
+  } else if (u.state === 'current') {
+    title.textContent = 'Spark is up to date';
+    line.textContent = `You have ${u.current}, the newest version.${u.checkedAt ? ` Checked ${new Date(u.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.` : ''}`;
+  } else {
+    title.textContent = `Spark ${u.current || ''}`.trim();
+    line.textContent = 'Spark looks for new versions when it starts and a few times a day.';
+  }
+  if (u.state !== 'checking' && u.state !== 'downloading' && u.state !== 'installing') actions.append(btn('Check now', 'ghost', api.updateCheck));
+  if (u.url && (u.state === 'available' || u.state === 'error' || u.state === 'ready')) {
+    const b = el('button', 'ghost', 'Open the release page');
+    b.onclick = () => api.openExternal(u.url).catch((e) => notice(cleanError(e), 'error'));
+    actions.append(b);
+  }
+  card.append(actions);
+  updateBox.append(card);
+  updateBox.append(el('div', 'shint sintro', 'Updates come from the project\'s releases on GitHub. Nothing about you or your code is sent: Spark only asks GitHub for the latest version number and downloads the installer.'));
+}
+
+function renderUpdates(body) {
+  updateBox = el('div', 'ubox');
+  body.append(updateBox);
+  if (!updateWatched) { updateWatched = true; api.onUpdateStatus(drawUpdates); }
+  api.updateGet().then((u) => { drawUpdates(u); if (u.state === 'idle') api.updateCheck().then(drawUpdates).catch(() => {}); }).catch(() => {});
+}
+
 // Settings: a list of pages on the left, one page of options on the right.
 const SETTINGS_PAGES = [
   ['general', 'General', 'Look, editor and project folder'],
   ['assistant', 'Assistant', 'How your messages are handled'],
   ['local', 'Local models', 'Models that run on this computer'],
   ['cloud', 'Cloud providers', 'Accounts and API keys'],
+  ['updates', 'Updates', 'Get the newest version of Spark'],
   ['advanced', 'Advanced', 'Temperature, logs and setup'],
 ];
 let settingsPage = 'general';
@@ -180,6 +252,8 @@ async function openSettings(page) {
     renderLocalSettings(body);
   } else if (settingsPage === 'cloud') {
     renderCloudSettings(body);
+  } else if (settingsPage === 'updates') {
+    renderUpdates(body);
   } else {
     section('Temperature warning');
     body.append(field('Amber at', 'Degrees Celsius.', numberOf(s.warmAt, 40, 110, (n) => setSetting({ warmAt: n }))));

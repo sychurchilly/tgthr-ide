@@ -70,6 +70,12 @@ contextBridge.exposeInMainWorld('spark', {
   termKill: call('term:kill'),
   termInput: (data) => ipcRenderer.send('term:input', data),
   onTermData: (cb) => ipcRenderer.on('term:data', (_e, data) => cb(data)),
+  updateGet: call('update:get'),
+  updateCheck: call('update:check'),
+  updateDownload: call('update:download'),
+  updateCancel: call('update:cancel'),
+  updateInstall: call('update:install'),
+  onUpdateStatus: (cb) => ipcRenderer.on('update:status', (_e, s) => cb(s)),
   setupFinish: call('setup:finish'),
   onTermExit: (cb) => ipcRenderer.on('term:exit', () => cb()),
 });
