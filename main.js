@@ -502,6 +502,24 @@ function setRoot(root) {
 
 // Where Spark works when no folder has been opened: DocumentsSpark Projects.
 let defaultDirCache = ''; // worked out once per run
+// ----- projects already on this computer -----
+// Looked for quietly in the background; the list is kept in Spark's own settings file.
+const projects = require('./projects.js');
+let projectScan = null;
+function refreshProjects(deep = false) {
+  if (projectScan) return projectScan;
+  const st = loadState();
+  const wantDeep = deep || !!(st.projects && st.projects.deep);
+  const own = defaultProjectDir();
+  let made = []; // projects created in Spark's own folder
+  try { made = fs.readdirSync(own, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => path.join(own, e.name)); } catch { /* none */ }
+  projectScan = projects.scan({ deep: wantDeep, exclude: [app.getPath('userData')], never: [own], extra: [...(st.recents || []), ...made] })
+    .then((list) => { saveState({ projects: { list, at: Date.now(), deep: wantDeep } }); toWindow('projects:changed', {}); return list; })
+    .catch(() => [])
+    .finally(() => { projectScan = null; });
+  return projectScan;
+}
+
 function defaultProjectDir() {
   if (defaultDirCache) return defaultDirCache;
   const choices = [];
@@ -966,9 +984,23 @@ function registerIpc() {
     return shell.openExternal(u);
   });
 
+  ipcMain.handle('projects:list', () => {
+    const p = loadState().projects || {};
+    return { list: (p.list || []).filter((x) => x && fs.existsSync(x.path) && !(ws && ws.root === x.path)), scanning: !!projectScan, canFindMore: process.platform === 'darwin' && !p.deep, home: os.homedir() };
+  });
+  ipcMain.handle('projects:find', async () => { if (projectScan) await projectScan; await refreshProjects(true); return true; });
+  ipcMain.handle('projects:create', (_e, name) => {
+    const clean = String(name || '').trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '').replace(/[. ]+$/, '').slice(0, 80);
+    if (!clean) throw new Error('Give the project a name.');
+    const dir = path.join(defaultProjectDir(), clean);
+    if (fs.existsSync(dir)) throw new Error('There is already a project with that name.');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  });
   ipcMain.handle('folder:recent', () => (loadState().recents || []).filter((p) => fs.existsSync(p)).map((p) => ({ path: p, name: path.basename(p), open: !!ws && ws.root === p })));
   ipcMain.handle('folder:openPath', (_e, p) => {
     if (typeof p === 'string' && fs.existsSync(p) && fs.statSync(p).isDirectory()) setRoot(p);
+    refreshProjects(); // keeps the list and its dates current
     return publicState();
   });
   ipcMain.handle('git:status', () => (ws ? gitStatus(ws.root) : {}));
@@ -1170,6 +1202,7 @@ if (!app.requestSingleInstanceLock()) {
     const start = process.env.SPARK_ROOT || loadState().root;
     // With no folder chosen yet, work out of Spark's own projects folder so the editor is usable straight away.
     setRoot(start && fs.existsSync(start) ? start : defaultProjectDir());
+    setTimeout(() => refreshProjects(), 1500); // after the window is up; nothing waits for it
     acp.configure({ agentsDir: userDir('agents'), runtime: process.execPath, npmCli: path.join(__dirname, 'node_modules', 'npm', 'bin', 'npm-cli.js') });
     acp.setPrefs(loadState().agentPrefs);
     acp.removeRetired();

@@ -957,3 +957,40 @@ body.setup-window #wizard-box:not(.wsplit) .wprogress { margin-top: 22px; }
 .mm-level { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
 .mm-level:hover { color: var(--text); }
 .mm-level.on { color: var(--accent); font-weight: 500; }
+
+/* projects found on this computer, shown when no project is open */
+#home-projects { flex: none; max-height: 60%; overflow-y: auto; padding: 8px 8px 8px; }
+.hp-head { display: flex; align-items: center; padding: 2px 8px 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; text-transform: uppercase; color: var(--faint); }
+.hp-head button { margin-left: auto; padding: 0 6px; font-size: 16px; line-height: 1; color: var(--muted); }
+.hp-row { display: flex; align-items: center; gap: 9px; width: 100%; padding: 5px 8px; border: 0; border-radius: 5px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.hp-row:hover { background: var(--hover); }
+.hp-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-row .fi { flex: none; color: var(--muted); }
+body.home-projects #project-head { border-top: 1px solid var(--border); border-bottom: 0; }
+body.home-projects #tree .tree-empty { display: none; }
+#welcome.home { align-items: flex-start; overflow-y: auto; }
+#welcome.home .welcome-card { width: 100%; max-width: 660px; margin: 11vh auto 40px; padding: 0 28px; text-align: left; }
+#welcome.home .welcome-card p { margin: 4px 0 0; }
+#welcome.home .keys { display: none; }
+#welcome.home #recents { margin-top: 34px; }
+#welcome.home .rtitle { margin-bottom: 8px; padding: 0 10px; color: var(--faint); letter-spacing: 0.8px; }
+.hrow { display: flex; align-items: center; gap: 16px; width: 100%; padding: 9px 10px; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.hrow:hover { background: var(--panel); }
+.hleft { flex: 1; min-width: 0; }
+.hname { font-size: 14.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hpath { margin-top: 2px; font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hmeta { flex: none; display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+.hbranch { display: inline-flex; align-items: center; gap: 5px; }
+.hmeta svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.hsep { color: var(--faint); }
+.hlinks { display: flex; gap: 20px; padding: 12px 10px 0; border-top: 1px solid var(--border); }
+#recents .hrow:last-of-type { border-bottom: 1px solid var(--border); }
+#recents .hrow + .hlinks { border-top: 0; }
+.hlink { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.hlink:disabled { color: var(--muted); cursor: default; }
+.home-keys { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 30px; padding: 0 10px; font-size: 12px; color: var(--faint); }
+.home-keys b { font-weight: 500; color: var(--muted); }
+.dlg-input { width: 100%; margin: 12px 0 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; outline: none; }
+.dlg-input:focus { border-color: var(--accent); }
+body.home-projects #project-head .ph-row { display: none; }
+body.home-projects #tree { display: none; } /* the projects list stands in for the file tree */

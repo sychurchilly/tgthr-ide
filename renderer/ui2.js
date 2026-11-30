@@ -536,21 +536,122 @@ function decorateTabs() {
 
 // ---------- recent projects on the welcome screen ----------
 
+// With no project open, the projects found on this computer are listed: in the left panel and,
+// with where each one is and when it last changed, in the middle.
+let homeShowAll = false;
+let homeFinding = false;
+const FOLDER_ICON = '<svg class="fi" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
+const BRANCH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>';
+function changedAgo(ms) {
+  if (!ms) return '';
+  const min = Math.max(0, (Date.now() - ms) / 60000);
+  const n = (v, word) => `${Math.round(v)} ${word}${Math.round(v) === 1 ? '' : 's'} ago`;
+  if (min < 2) return 'Just now';
+  if (min < 60) return n(min, 'minute');
+  const h = min / 60;
+  if (h < 24) return n(h, 'hour');
+  const d = h / 24;
+  if (d < 2) return 'Yesterday';
+  if (d < 7) return n(d, 'day');
+  if (d < 14) return 'Last week';
+  if (d < 30) return n(d / 7, 'week');
+  if (d < 60) return 'Last month';
+  if (d < 365) return n(d / 30, 'month');
+  return 'Over a year ago';
+}
+function shortPath(p, home) {
+  let s = String(p);
+  if (home && s.toLowerCase().startsWith(String(home).toLowerCase())) s = `~${s.slice(home.length)}`;
+  return s.replace(/\\/g, '/');
+}
+async function newProject() {
+  const name = await uiAsk({ title: 'New project', placeholder: 'Project name', ok: 'Create' });
+  if (!name) return;
+  try { await openFolder(await api.projectsCreate(name)); } catch (e) { notice(cleanError(e), 'error'); }
+}
+
 async function renderRecents() {
   const box = $('recents');
+  const side = $('home-projects');
+  let data = { list: [] };
+  try { data = await api.projectsList(); } catch { /* none */ }
+  const home = atHome && data.list.length > 0;
+  document.body.classList.toggle('home-projects', home);
+  $('welcome').classList.toggle('home', home);
+  side.hidden = !home;
+  $('new-project').hidden = !home;
   box.textContent = '';
-  let list = [];
-  try { list = await api.recentFolders(); } catch { /* none */ }
-  list = list.filter((r) => !r.open).slice(0, 6);
-  if (!list.length) return;
+  side.textContent = '';
+  if (!home) {
+    // Inside a project (or with nothing found): a short list of other recent folders, as before.
+    let list = [];
+    try { list = await api.recentFolders(); } catch { /* none */ }
+    list = list.filter((r) => !r.open).slice(0, 6);
+    if (!list.length) return;
+    box.append(el('div', 'rtitle', 'Recent projects'));
+    for (const r of list) {
+      const row = el('button', 'ghost ritem');
+      row.title = r.path;
+      row.append(el('span', 'rname', r.name), el('span', 'rpath', r.path));
+      row.onclick = () => openFolder(r.path);
+      box.append(row);
+    }
+    return;
+  }
+  $('reveal-folder').hidden = true;
+  $('new-file').hidden = true;
+  $('welcome-text').textContent = 'Pick up where you left off.';
+
+  // left panel
+  const head = el('div', 'hp-head');
+  const plus = el('button', 'ghost icon', '+');
+  plus.title = 'New project';
+  plus.onclick = newProject;
+  head.append(el('span', null, 'Projects'), plus);
+  side.append(head);
+  for (const p of data.list.slice(0, 60)) {
+    const row = el('button', 'hp-row');
+    row.innerHTML = FOLDER_ICON;
+    row.append(el('span', null, p.name));
+    row.title = p.path;
+    row.onclick = () => openFolder(p.path);
+    side.append(row);
+  }
+
+  // middle
   box.append(el('div', 'rtitle', 'Recent projects'));
-  for (const r of list) {
-    const row = el('button', 'ghost ritem');
-    row.title = r.path;
-    row.append(el('span', 'rname', r.name), el('span', 'rpath', r.path));
-    row.onclick = () => openFolder(r.path);
+  const shown = homeShowAll ? data.list : data.list.slice(0, 6);
+  for (const p of shown) {
+    const row = el('button', 'hrow');
+    const left = el('div', 'hleft');
+    left.append(el('div', 'hname', p.name), el('div', 'hpath', shortPath(p.path, data.home)));
+    const meta = el('div', 'hmeta');
+    if (p.branch) { const g = el('span', 'hbranch'); g.innerHTML = BRANCH_ICON; g.append(el('span', null, p.branch)); meta.append(g); }
+    const when = changedAgo(p.changed);
+    if (p.branch && when) meta.append(el('span', 'hsep', '·'));
+    if (when) meta.append(el('span', null, when));
+    row.append(left, meta);
+    row.title = p.path;
+    row.onclick = () => openFolder(p.path);
     box.append(row);
   }
+  const links = el('div', 'hlinks');
+  if (!homeShowAll && data.list.length > shown.length) {
+    const more = el('button', 'hlink', `Show all ${data.list.length} projects`);
+    more.onclick = () => { homeShowAll = true; renderRecents(); };
+    links.append(more);
+  }
+  if (data.canFindMore) {
+    // On a Mac the system asks before Documents, Desktop and Downloads can be read, so that is the person's choice.
+    const find = el('button', 'hlink', homeFinding ? 'Looking…' : 'Find more projects');
+    find.disabled = homeFinding;
+    find.onclick = async () => { homeFinding = true; renderRecents(); try { await api.projectsFind(); } catch { /* list stays as it is */ } homeFinding = false; renderRecents(); };
+    links.append(find);
+  }
+  if (links.childElementCount) box.append(links);
+  const keys = el('div', 'home-keys');
+  for (const [k, what] of [['Ctrl O', 'Open a folder'], ['Ctrl P', 'Go to file'], ['Ctrl L', 'Ask the assistant']]) { const s = el('span'); s.append(el('b', null, k), document.createTextNode(` ${what}`)); keys.append(s); }
+  box.append(keys);
 }
 
 // ---------- wiring ----------
@@ -562,6 +663,8 @@ async function initUi2() {
 
   // Settings
   $('settings-open').onclick = openSettings;
+  $('new-project').onclick = newProject;
+  api.onProjectsChanged(() => renderRecents());
   $('settings').addEventListener('mousedown', (e) => { if (e.target === $('settings')) closeSettings(); });
 
   // Model panel

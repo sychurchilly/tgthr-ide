@@ -1,6 +1,6 @@
 {
   "name": "spark-ide",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "A minimal code editor with an AI assistant that runs on your own computer or with a cloud model",
   "main": "main.js",
   "private": true,
@@ -51,6 +51,7 @@
       "chatlog.js",
       "sensors.js",
       "projectmap.js",
+      "projects.js",
       "preload.js",
       "renderer/**/*",
       "package.json",

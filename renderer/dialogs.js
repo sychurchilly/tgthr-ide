@@ -40,6 +40,38 @@ function uiConfirm({ title, body = '', ok = 'OK', cancel = 'Cancel', danger = fa
   });
 }
 
+// Ask for one line of text. Resolves the text, or null if cancelled.
+function uiAsk({ title, placeholder = '', ok = 'OK', cancel = 'Cancel' }) {
+  return new Promise((resolve) => {
+    const make = (tag, cls, t) => { const n = document.createElement(tag); if (cls) n.className = cls; if (t !== undefined) n.textContent = t; return n; };
+    const back = make('div', 'dlg-back');
+    const box = make('div', 'dlg');
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    const input = make('input', 'dlg-input');
+    input.type = 'text';
+    input.placeholder = placeholder;
+    input.spellcheck = false;
+    const actions = make('div', 'dlg-actions');
+    const no = make('button', 'ghost', cancel);
+    const yes = make('button', 'primary', ok);
+    actions.append(no, yes);
+    box.append(make('div', 'dlg-title', title), input, actions);
+    back.append(box);
+    const done = (value) => { window.removeEventListener('keydown', onKey, true); back.remove(); resolve(value); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(input.value.trim() || null); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    no.onclick = () => done(null);
+    yes.onclick = () => done(input.value.trim() || null);
+    back.addEventListener('mousedown', (e) => { if (e.target === back) done(null); });
+    document.body.append(back);
+    input.focus();
+  });
+}
+
 // Show a block of text, such as a command's output, with a Close button.
 function uiShow({ title, text = '', close = 'Close' }) {
   return new Promise((resolve) => {
@@ -65,3 +97,4 @@ function uiShow({ title, text = '', close = 'Close' }) {
 
 window.uiConfirm = uiConfirm;
 window.uiShow = uiShow;
+window.uiAsk = uiAsk;

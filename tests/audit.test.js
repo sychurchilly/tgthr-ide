@@ -173,6 +173,52 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     check('rename then Undo: the renamed file is restored, no stray copy', fs.readFileSync(path.join(dir, 'b.txt'), 'utf8') === 'one\n' && !fs.existsSync(path.join(dir, 'a.txt')));
   }
 
+  // 14. Every file the app loads is included in the installer.
+  {
+    const listed = require(path.join(root, 'package.json')).build.files;
+    const missing = new Set();
+    const seen = new Set();
+    const follow = (file) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const src = fs.readFileSync(path.join(root, file), 'utf8');
+      for (const m of src.matchAll(/require\('\.\.?\/([\w./-]+\.js)'\)/g)) {
+        const rel = path.posix.normalize(path.posix.join(path.posix.dirname(file), m[0].includes("'../") ? '..' : '.', m[1]));
+        if (!fs.existsSync(path.join(root, rel))) continue;
+        if (!listed.includes(rel) && !listed.some((g) => g.endsWith('/**/*') && rel.startsWith(g.slice(0, -4)))) missing.add(rel);
+        follow(rel);
+      }
+    };
+    follow('main.js');
+    follow('scripts/install-agents.js');
+    check('installer: includes every file the app loads', missing.size === 0, [...missing].join(','));
+  }
+
+  // 13. Projects already on the computer are found, and only real ones.
+  {
+    const { scan } = require(path.join(root, 'projects.js'));
+    const home = tmp('home');
+    const mk = (rel, files) => { const d = path.join(home, rel); fs.mkdirSync(d, { recursive: true }); for (const f of files) { if (f.endsWith('/')) fs.mkdirSync(path.join(d, f), { recursive: true }); else fs.writeFileSync(path.join(d, f), 'ref: refs/heads/dev\n'); } return d; };
+    mk('code/site', ['.git/', 'package.json']);
+    fs.writeFileSync(path.join(home, 'code', 'site', '.git', 'HEAD'), 'ref: refs/heads/dev\n');
+    mk('code/site/packages/inner', ['package.json']);      // inside a project: not listed separately
+    mk('work/a/b/tool', ['go.mod']);
+    mk('AppData/Roaming/thing', ['package.json']);          // a program's own files
+    mk('code/site2/node_modules/dep', ['package.json']);
+    mk('photos/2024', ['a.jpg']);                            // not a project
+    const own = mk('Spark Projects', ['package.json']);     // Spark's own folder is never listed
+    const mine = mk('Spark Projects/made-here', []);
+    fs.writeFileSync(path.join(home, 'package.json'), '{}'); // the home folder itself is never a project
+    const list = await scan({ home, never: [own], extra: [mine, path.join(home, 'gone')] });
+    const names = list.map((p) => p.name).sort().join(',');
+    check('project scan: finds real projects only', names === 'made-here,site,tool', names);
+    const site = list.find((p) => p.name === 'site');
+    check('project scan: reads the branch', !!site && site.branch === 'dev');
+    const t0 = Date.now();
+    await scan({ home });
+    check('project scan: quick on a small home folder', Date.now() - t0 < 3000);
+  }
+
   // 12. Model and thinking level inside a plan.
   {
     const dir = tmp('opts');

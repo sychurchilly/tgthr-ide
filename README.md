@@ -6,6 +6,7 @@ A minimal code editor with an AI assistant that can run entirely on your own com
 
 ## What it does
 
+- **Your projects, already there:** the first time Spark opens it lists the projects it found on the computer, most recently changed first.
 - **Editor:** file tree, tabs, split view, terminal, project search, light and dark themes.
 - **Assistant:** describe a change in plain words; the assistant reads the project and edits the files while you watch. Every change can be undone, per file or back to any earlier message.
 - **Local models:** on a computer with enough GPU memory, Spark runs three models itself with [llama.cpp](https://github.com/ggml-org/llama.cpp): an orchestrator that rewrites your message into a clear prompt, a coder that does the work, and a small model for autocomplete. Nothing leaves the machine. The setup screen checks the computer and offers the sets it can run:
@@ -42,6 +43,7 @@ Early and changing quickly. Local models have been tested on one machine (Window
 - In cloud mode your messages, and the parts of your code the assistant reads, are sent to the provider you chose. The app shows a "Cloud" marker whenever this is the case.
 - Usage figures are the token counts the provider returns. A cost is shown only when the provider itself reports one.
 - The app checks this repository's Releases page for a newer version on start.
+- To list your projects when it opens, Spark looks through your home folder for folders that are projects (ones holding a `.git` folder or a project file such as `package.json`), and reads the recent-folder lists of VS Code, Cursor and similar editors if they are installed. It records only each folder's location, its git branch and when it last changed. The list is kept in Spark's settings file on your computer and is not sent anywhere. On macOS, Documents, Desktop and Downloads are searched only if you choose "Find more projects", because the system asks for permission first.
 
 ## Build from source
 
