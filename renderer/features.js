@@ -810,6 +810,47 @@ function setActivity(text, waiting = false) {
   $('activity').classList.toggle('waiting', waiting);
 }
 
+// ----- thinking summary: the model's latest thought, in a line or two under the status line -----
+let thought = '';
+let thoughtOpen = false; // true while reasoning text is arriving
+let thoughtsShown = true;
+try { thoughtsShown = localStorage.getItem('spark.thoughts') !== 'hidden'; } catch { /* storage unavailable: keep the default */ }
+
+// The last sentence or two of what the model is working out, short enough for two lines.
+function thoughtSummary(text) {
+  const clean = String(text).replace(/[*`#>]+/g, '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const parts = clean.split(/(?<=[.!?])\s+/); // sentences; dots inside names and URLs do not split
+  let out = '';
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const next = `${parts[i].trim()} ${out}`.trim();
+    if (out && next.length > 140) break;
+    out = next;
+  }
+  return out.length > 170 ? `…${out.slice(-170)}` : out;
+}
+
+function drawThought() {
+  const has = !!thought.trim();
+  const t = $('activity-toggle');
+  t.hidden = !has;
+  t.textContent = thoughtsShown ? 'Hide' : 'Show';
+  t.title = thoughtsShown ? 'Hide the summary of what the model is thinking' : 'Show a short summary of what the model is thinking';
+  const note = $('activity-note');
+  note.hidden = !has || !thoughtsShown;
+  if (!note.hidden) note.textContent = thoughtSummary(thought);
+}
+
+function thoughtEvent(e) {
+  if (e.type === 'token' && e.kind === 'reasoning') {
+    if (!thoughtOpen) { thought = ''; thoughtOpen = true; } // a new thought replaces the last one
+    thought = (thought + e.text).slice(-1500);
+    drawThought();
+  } else if (e.type !== 'speed' && e.type !== 'context' && e.type !== 'usage') {
+    thoughtOpen = false;
+  }
+}
+
 // What happened during the current request, for the one-line summary shown when it ends.
 let turn = null;
 const newTurn = () => ({ edited: new Set(), read: new Set(), commands: 0, searches: 0, outcome: null, ms: null });
@@ -840,6 +881,7 @@ function activityBusy(b) {
   const box = $('activity');
   if (b) {
     turn = newTurn();
+    thought = ''; thoughtOpen = false; drawThought();
     box.hidden = false;
     box.className = 'busy';
     $('activity-speed').hidden = true;
@@ -850,6 +892,7 @@ function activityBusy(b) {
     return;
   }
   if (!turn || !turn.outcome) { box.hidden = true; turn = null; return; } // a chat was switched or cleared
+  thought = ''; drawThought(); // the finished line replaces the thinking summary
   const took = clock(turn.ms ?? (Date.now() - actStart));
   const what = turnSummary(turn);
   box.className = turn.outcome;
@@ -874,6 +917,8 @@ function activityEvent(e) {
   else if (e.type === 'brief_review') setActivity('Waiting for you to review the prompt', true);
   else if (e.type === 'brief') setActivity('Coder is starting…');
   if (e.type === 'speed') showSpeed(e);
+  thoughtEvent(e);
+  if (e.type === 'token' && e.kind === 'reasoning') return setActivity('Thinking');
   if (turn) {
     if (e.type === 'tool' && e.phase === 'end' && e.ok !== false) {
       const p = e.args && e.args.path;
@@ -974,3 +1019,11 @@ function showBrief(e) {
   d.append(el('pre', null, e.text));
   append(d);
 }
+
+// Hide or show the thinking summary; the choice is remembered.
+function toggleThoughts() {
+  thoughtsShown = !thoughtsShown;
+  try { localStorage.setItem('spark.thoughts', thoughtsShown ? 'shown' : 'hidden'); } catch { /* not remembered this time */ }
+  drawThought();
+}
+Object.assign(window.__ui, { toggleThoughts, thoughtSummary });

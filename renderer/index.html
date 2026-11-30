@@ -130,7 +130,10 @@
           <p class="muted">The orchestrator turns your message into a clear prompt, and the coder carries it out. You watch the edits being written into your project, and can undo any of them.</p>
         </div>
       </div>
-      <div id="activity" hidden><i class="act-icon"></i><span id="activity-text"></span><span id="activity-speed" hidden></span><span id="activity-time"></span></div>
+      <div id="activity" hidden>
+        <div class="act-row"><i class="act-icon"></i><span id="activity-text"></span><span id="activity-speed" hidden></span><span id="activity-time"></span><button id="activity-toggle" class="ghost" hidden></button></div>
+        <div id="activity-note" hidden></div>
+      </div>
       <div id="changes" hidden>
         <div class="changes-head">
           <span id="changes-count"></span>

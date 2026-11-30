@@ -699,8 +699,7 @@ function handleEvent(e) {
       }
       const stick = nearBottom();
       if (e.kind === 'reasoning') {
-        if (!stream.think) { stream.think = el('div', 'thinking'); stream.el.before(stream.think); }
-        stream.think.textContent = (stream.think.textContent + e.text).slice(-600);
+        // The model's thinking is not written into the chat: a short summary of it shows above the message box.
       } else {
         stream.text += e.text;
         stream.el.innerHTML = md(stream.text);
@@ -982,6 +981,7 @@ async function start() {
   });
   $('welcome-open').onclick = openFolder;
   $('send').onclick = sendMessage;
+  $('activity-toggle').onclick = () => window.__ui.toggleThoughts();
   $('stop').onclick = () => api.agentStop();
   $('new-chat').onclick = async () => {
     try { await api.agentReset(); } catch (e) { return notice(cleanError(e), 'error'); }
