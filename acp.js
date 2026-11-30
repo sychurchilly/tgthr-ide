@@ -391,6 +391,7 @@ class AcpAgent {
   }
 
   async onUpdate(u) {
+    if (u && u.sessionUpdate === 'config_option_update') { this.takeOptions(u.configOptions); return; }
     const t = this.turn;
     if (!u || !t) return;
     const textOf = (c) => (c && c.type === 'text' && typeof c.text === 'string' ? c.text : '');
@@ -442,6 +443,31 @@ class AcpAgent {
     }
   }
 
+  // What the agent offers to choose from (model, thinking level), as it last reported it.
+  takeOptions(list) {
+    if (!Array.isArray(list)) return;
+    const o = readOptions(list);
+    if (o.model || o.level) { this.options = o; optionCache.set(this.id, o); }
+  }
+  async setOption(kind, value) {
+    const o = this.options && this.options[kind];
+    if (!o || !this.sessionId || o.value === value || !o.choices.some((c) => c.value === value)) return false;
+    const r = await this.request('session/set_config_option', { sessionId: this.sessionId, configId: o.id, value }, 30000);
+    if (r && Array.isArray(r.configOptions) && r.configOptions.length) this.takeOptions(r.configOptions);
+    else this.options = { ...this.options, [kind]: { ...o, value } };
+    return true;
+  }
+  // Put the person's chosen model and thinking level in force. The model goes first: the levels on
+  // offer depend on it, and a level the new model does not have is simply left as the model's own.
+  async applyPrefs() {
+    const p = prefs[this.id];
+    if (!p) return;
+    for (const kind of ['model', 'level']) {
+      if (!p[kind]) continue;
+      try { await this.setOption(kind, p[kind]); } catch { /* the agent keeps what it had */ }
+    }
+  }
+
   async connect() {
     if (this.sessionId) return;
     if (!this.child) this.start();
@@ -462,6 +488,8 @@ class AcpAgent {
       catch { throw new Error(`${this.spec.name} is not signed in. Open Settings > Accounts and choose Sign in.`); }
     }
     this.sessionId = s.sessionId;
+    this.takeOptions(s.configOptions);
+    await this.applyPrefs();
   }
 
   // Send one message and wait for the agent to finish. Returns the reason it stopped.
@@ -491,6 +519,7 @@ class AcpAgent {
     sent = true;
     try {
       let r;
+      await this.applyPrefs(); // a choice made since the last message
       try { r = await this.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }); }
       catch (err) {
         if (err.code === -32000 || /authentication required|not (logged|signed) in|please (log|sign) in|unauthori[sz]ed/i.test(String(err.message))) {
@@ -736,7 +765,11 @@ async function accountStatus(id, cwd, version) {
     const methods = Array.isArray(init && init.authMethods) ? init.authMethods : [];
     let signedIn = true;
     let problem = '';
-    try { await a.request('session/new', { cwd, mcpServers: [] }, 120000); }
+    try {
+      const s = await a.request('session/new', { cwd, mcpServers: [] }, 120000);
+      a.sessionId = s && s.sessionId;
+      a.takeOptions(s && s.configOptions);
+    }
     catch (err) {
       if (err.code === -32000 || AUTH_NEEDED.test(String(err.message))) signedIn = false;
       else { signedIn = false; problem = String(err.message || err).slice(0, 200); }
@@ -746,7 +779,8 @@ async function accountStatus(id, cwd, version) {
     // reliable answer. Without this, a new computer showed "Signed in" and then failed on first use.
     if (id === 'claude' && signedIn && !account) signedIn = false;
     if (!signedIn) account = null;
-    return { id, installed: true, signedIn, problem, signInHere: !!ownSignIn(methods), account };
+    if (signedIn) await a.applyPrefs();
+    return { id, installed: true, signedIn, problem, signInHere: !!ownSignIn(methods), account, options: signedIn ? (a.options || null) : null };
   } catch (err) {
     return { id, installed: true, signedIn: false, problem: String(err.message || err).slice(0, 200), signInHere: false };
   } finally { a.dispose(); }
@@ -775,6 +809,42 @@ async function signIn(id, cwd, version) {
   } finally { if (signingIn === a) signingIn = null; a.dispose(); }
 }
 
+// ----- model and thinking level inside a plan -----
+// Each agent says what can be chosen (its "config options"). Spark shows two of them: the model and
+// the thinking level. The lists are the agent's own, so they are whatever the person's plan offers.
+const optionCache = new Map(); // agent id -> what it last offered
+let prefs = {};                // agent id -> { model, level }: what the person chose
+function setPrefs(p) { prefs = p && typeof p === 'object' ? { ...p } : {}; }
+const getPrefs = () => prefs;
+function readOptions(configOptions) {
+  const pick = (category) => {
+    const o = (configOptions || []).find((x) => x && x.category === category && x.type === 'select' && Array.isArray(x.options));
+    if (!o) return null;
+    const flat = o.options.flatMap((c) => (c && Array.isArray(c.options) ? c.options : [c])); // some agents group them
+    const choices = flat.filter((c) => c && typeof c.value === 'string').map((c) => ({ value: c.value, name: String(c.name || c.value), note: String(c.description || '') }));
+    return choices.length ? { id: String(o.id), value: String(o.currentValue), choices } : null;
+  };
+  return { model: pick('model'), level: pick('thought_level') };
+}
+// Remember a choice and return what is now on offer (the thinking levels change with the model).
+async function chooseOption(id, kind, value, cwd, version) {
+  if (!AGENTS[id] || !['model', 'level'].includes(kind)) throw new Error('Unknown choice.');
+  prefs = { ...prefs, [id]: { ...(prefs[id] || {}), [kind]: String(value) } };
+  const live = running.get(id);
+  // A running agent that is idle takes it now; a busy one takes it before its next message.
+  if (live && live.alive && live.sessionId && !live.turn) { await live.applyPrefs(); return live.options || optionCache.get(id) || null; }
+  const a = new AcpAgent(id, cwd, version);
+  try {
+    a.start();
+    await a.request('initialize', INIT(version), 150000);
+    const s = await a.request('session/new', { cwd, mcpServers: [] }, 120000);
+    a.sessionId = s && s.sessionId;
+    a.takeOptions(s && s.configOptions);
+    await a.applyPrefs();
+    return a.options || null;
+  } finally { a.dispose(); }
+}
+
 // One running agent per kind; a new chat or a different folder starts a fresh one.
 const running = new Map();
 function getAgent(id, root, clientVersion) {
@@ -788,4 +858,4 @@ function disposeAll() { for (const a of running.values()) a.dispose(); running.c
 // The user saved a file themselves while a request was running: do not count it as the agent's change.
 function userSaved(root, rel) { for (const a of running.values()) if (a.root === root && a.turn) a.userSaved(rel); }
 
-module.exports = { AGENTS, configure, listAgents, getAgent, disposeAll, accountStatus, signIn, installAgent, removeAgent, launcherDir, agentEnv, forgetAccounts, missingAgents, installMissing, removeRetired, writeLaunchers, accountInfo, signOut, cliCommand, userSaved, cancelSignIn };
+module.exports = { AGENTS, configure, listAgents, getAgent, disposeAll, accountStatus, signIn, installAgent, removeAgent, launcherDir, agentEnv, forgetAccounts, chooseOption, setPrefs, getPrefs, readOptions, missingAgents, installMissing, removeRetired, writeLaunchers, accountInfo, signOut, cliCommand, userSaved, cancelSignIn };

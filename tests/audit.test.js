@@ -173,6 +173,32 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     check('rename then Undo: the renamed file is restored, no stray copy', fs.readFileSync(path.join(dir, 'b.txt'), 'utf8') === 'one\n' && !fs.existsSync(path.join(dir, 'a.txt')));
   }
 
+  // 12. Model and thinking level inside a plan.
+  {
+    const dir = tmp('opts');
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'first line\n');
+    acp.disposeAll();
+    acp.setPrefs({});
+    const st = await acp.accountStatus('kimi', dir, 't');
+    const o = st.options || {};
+    check('plan options: the model and thinking lists are read', !!o.model && o.model.value === 'small' && o.model.choices.length === 3 && !!o.level && o.level.choices.length === 3, JSON.stringify(o).slice(0, 120));
+    const a1 = await acp.chooseOption('kimi', 'model', 'big', dir, 't');
+    check('choose a model: it is set and its thinking levels are offered', a1.model.value === 'big' && a1.level.choices.some((c) => c.value === 'xhigh'));
+    const a2 = await acp.chooseOption('kimi', 'level', 'xhigh', dir, 't');
+    check('choose a thinking level: it is set', a2.level.value === 'xhigh' && a2.model.value === 'big');
+    // A chat started afterwards uses the choice.
+    const { agent } = newAgent(dir);
+    const live = acp.getAgent('kimi', dir, 't');
+    await agent.sendExternal({ text: 'x', checkpointId: 1 }, live);
+    check('a new chat starts with the chosen model and level', live.options.model.value === 'big' && live.options.level.value === 'xhigh');
+    // Changing while that agent is running and idle applies to it directly.
+    const a3 = await acp.chooseOption('kimi', 'model', 'small', dir, 't');
+    check('change on a running agent: applied, and a level the model lacks falls back', live.options.model.value === 'small' && a3.level.value === 'low', JSON.stringify(a3.level && a3.level.value));
+    check('choices are remembered', acp.getPrefs().kimi.model === 'small');
+    acp.disposeAll();
+    acp.setPrefs({});
+  }
+
   // 11. Spark keeps its own sign-ins: nothing already on the computer counts, and a new installation clears them.
   {
     const base = tmp('acct');

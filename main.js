@@ -712,6 +712,11 @@ function registerIpc() {
   });
   ipcMain.handle('acp:remove', (_e, id) => { acp.removeAgent(String(id)); return acp.listAgents(); });
   // Checks and sign-ins run in a scratch folder, never in the user's project.
+  ipcMain.handle('acp:choose', async (_e, id, kind, value) => {
+    const o = await acp.chooseOption(String(id), String(kind), String(value), agentScratch(), app.getVersion());
+    saveState({ agentPrefs: acp.getPrefs() });
+    return o;
+  });
   ipcMain.handle('acp:status', (_e, id) => acp.accountStatus(String(id), agentScratch(), app.getVersion()));
   ipcMain.handle('acp:signOut', async (_e, id) => { await acp.signOut(String(id), agentScratch(), app.getVersion()); acp.disposeAll(); return acp.accountStatus(String(id), agentScratch(), app.getVersion()); });
   ipcMain.handle('acp:signIn', async (_e, id) => {
@@ -1166,6 +1171,7 @@ if (!app.requestSingleInstanceLock()) {
     // With no folder chosen yet, work out of Spark's own projects folder so the editor is usable straight away.
     setRoot(start && fs.existsSync(start) ? start : defaultProjectDir());
     acp.configure({ agentsDir: userDir('agents'), runtime: process.execPath, npmCli: path.join(__dirname, 'node_modules', 'npm', 'bin', 'npm-cli.js') });
+    acp.setPrefs(loadState().agentPrefs);
     acp.removeRetired();
     try { if (!acp.missingAgents().length || fs.existsSync(acp.launcherDir())) acp.writeLaunchers(); } catch { /* rewritten on the next install */ } // keep the launchers pointing at this copy of Spark
     registerIpc();

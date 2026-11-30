@@ -38,7 +38,8 @@ function syncMode() {
   if (viaAgent) {
     const chip = $('model-chip');
     const vs = accountState[viaAgent.id] || {};
-    chip.textContent = vs.signedIn === false && linking !== viaAgent.id ? `${viaAgent.name} · sign in` : viaAgent.name;
+    const using = planChoice(viaAgent).model;
+    chip.textContent = vs.signedIn === false && linking !== viaAgent.id ? `${viaAgent.name} · sign in` : (using ? `${viaAgent.name} · ${using}` : viaAgent.name);
     chip.classList.add('cloud');
     chip.classList.toggle('warn', vs.signedIn === false && linking !== viaAgent.id);
     chip.title = `${viaAgent.name} runs with your own ${viaAgent.maker} account. Your messages, and the code it reads, go to ${viaAgent.sendsTo}. Click to switch.`;
@@ -319,29 +320,55 @@ async function useAgent(a) {
   if (typeof saveUi === 'function') saveUi();
 }
 
-// Keep an open model menu's "Connected / Sign in" labels current as statuses arrive.
-function updateModelMenu() {
-  const menu = document.getElementById('model-menu');
-  if (!menu) return;
-  for (const row of menu.querySelectorAll('.mm-row[data-agent]')) {
-    const a = agents.find((x) => x.id === row.dataset.agent);
-    const d = row.querySelector('.mm-detail');
-    if (!a || !d) continue;
-    const [label, tone] = planLabel(a);
-    d.textContent = label;
-    d.className = `mm-detail${tone ? ` ${tone}` : ''}`;
-  }
+// Keep an open model menu current as statuses and choices arrive.
+let drawPlans = null; // redraws the "Your plans" part of the open menu
+function updateModelMenu() { if (drawPlans && document.getElementById('model-menu')) drawPlans(); }
+
+// ----- the model and thinking level inside a plan -----
+// The lists come from the plan itself once it is signed in; Spark only shows them.
+let openPlan = '';      // the plan whose models are showing in the menu
+let allModels = false;  // "More models" was pressed
+const levelName = (c) => (/^x-?high$/i.test(c.value) ? 'Extra' : `${c.name.charAt(0).toUpperCase()}${c.name.slice(1)}`);
+// The "Default" entry only repeats another one, so it is left out wherever there is a real choice.
+const realChoices = (o) => { const list = o.choices.filter((c) => c.value !== 'default'); return list.length ? list : o.choices; };
+function planChoice(a) {
+  const o = (accountState[a.id] || {}).options;
+  if (!o) return { model: '', level: '' };
+  const m = o.model && o.model.choices.find((c) => c.value === o.model.value);
+  const l = o.level && o.level.choices.find((c) => c.value === o.level.value && c.value !== 'default');
+  return { model: m ? m.name.replace(/\s*\(recommended\)$/i, '') : '', level: l ? levelName(l) : '' };
+}
+let choosing = Promise.resolve(); // one change at a time: each asks the agent what is now on offer
+function choosePlanOption(a, kind, value) {
+  const st = accountState[a.id];
+  if (!st || !st.options || !st.options[kind]) return;
+  st.options = { ...st.options, [kind]: { ...st.options[kind], value } }; // show it at once
+  updateModelMenu();
+  syncMode();
+  choosing = choosing.then(async () => {
+    try {
+      const now = agentOf(effectiveMode());
+      if (!now || now.id !== a.id) await useAgent(a); // choosing a plan's model means using that plan
+      const o = await api.acpChoose(a.id, kind, value);
+      if (o && accountState[a.id]) accountState[a.id].options = o;
+    } catch (e) { notice(`${a.name}: ${cleanError(e)}`, 'error'); }
+    updateModelMenu();
+    syncMode();
+  });
 }
 function planLabel(a) {
   const st = accountState[a.id] || {};
-  if (st.signedIn) return ['Connected', 'ok'];
+  if (st.signedIn) {
+    const c = planChoice(a);
+    return c.model ? [[c.model, c.level].filter(Boolean).join(' · '), ''] : ['Connected', 'ok'];
+  }
   if (st.signing || st.installing || (linking === a.id)) return ['Signing in…', ''];
   if (st.checking || (a.installed && st.signedIn === undefined)) return ['Checking…', ''];
   return ['Sign in', 'link'];
 }
 
 let menuCleanup = null;
-function closeModelMenu() { const m = document.getElementById('model-menu'); if (m) m.remove(); if (menuCleanup) { menuCleanup(); menuCleanup = null; } }
+function closeModelMenu() { drawPlans = null; const m = document.getElementById('model-menu'); if (m) m.remove(); if (menuCleanup) { menuCleanup(); menuCleanup = null; } }
 
 async function openModelMenu(ev) {
   ev.stopPropagation();
@@ -367,11 +394,61 @@ async function openModelMenu(ev) {
   if (connected.length) menu.append(el('div', 'mm-head', 'Cloud'));
   for (const p of connected) row(modelLabel(p), p.name, cloudNow && p.active, () => useCloudProvider(p));
   if (agents.length) menu.append(el('div', 'mm-head', 'Your plans'));
-  for (const a of agents) {
-    const [label, tone] = planLabel(a);
-    row(a.name, label, !!agentNow && agentNow.id === a.id, () => useAgent(a), tone);
-    menu.lastElementChild.dataset.agent = a.id;
-  }
+  const plans = el('div');
+  menu.append(plans);
+  let place = () => {};
+  allModels = false;
+  openPlan = '';
+  drawPlans = () => {
+    plans.textContent = '';
+    const usingNow = agentOf(effectiveMode());
+    for (const a of agents) {
+      const st = accountState[a.id] || {};
+      const o = st.signedIn ? st.options : null;
+      const [label, tone] = planLabel(a);
+      const b = el('button', `mm-row${usingNow && usingNow.id === a.id ? ' on' : ''}${openPlan === a.id ? ' open' : ''}`);
+      b.dataset.agent = a.id;
+      b.append(el('i', 'mm-dot'), el('span', 'mm-title', a.name), el('span', `mm-detail${tone ? ` ${tone}` : ''}`, label));
+      if (o && o.model) {
+        // A connected plan opens to show its models; the menu stays open while choosing.
+        b.append(el('span', 'mm-chev', '›'));
+        b.onclick = () => { openPlan = openPlan === a.id ? '' : a.id; allModels = false; drawPlans(); if (!usingNow || usingNow.id !== a.id) useAgent(a).then(() => updateModelMenu()); };
+      } else b.onclick = () => { closeModelMenu(); useAgent(a); };
+      plans.append(b);
+      if (!(o && o.model) || openPlan !== a.id) continue;
+      const sub = el('div', 'mm-sub');
+      const all = realChoices(o.model);
+      const at = all.findIndex((c) => c.value === o.model.value);
+      const shown = allModels || all.length <= 6 || at >= 5 ? all : all.slice(0, 5);
+      for (const c of shown) {
+        const r = el('button', 'mm-opt');
+        r.append(el('span', 'mm-name', c.name.replace(/\s*\(recommended\)$/i, '')), el('span', 'mm-note', c.note), el('span', 'mm-tick', c.value === o.model.value ? '✓' : ''));
+        r.title = c.note;
+        r.onclick = () => choosePlanOption(a, 'model', c.value);
+        sub.append(r);
+      }
+      if (shown.length < all.length) {
+        const r = el('button', 'mm-opt more');
+        r.append(el('span', 'mm-name', 'More models'));
+        r.onclick = () => { allModels = true; drawPlans(); };
+        sub.append(r);
+      }
+      if (o.level) {
+        const line = el('div', 'mm-levels');
+        line.append(el('span', 'mm-lab', 'Thinking'));
+        for (const c of realChoices(o.level)) {
+          const l = el('button', `mm-level${c.value === o.level.value ? ' on' : ''}`, levelName(c));
+          if (c.note) l.title = c.note;
+          l.onclick = () => choosePlanOption(a, 'level', c.value);
+          line.append(l);
+        }
+        sub.append(line);
+      }
+      plans.append(sub);
+    }
+    place();
+  };
+  drawPlans();
   const more = el('button', 'mm-row mm-more');
   more.append(el('span', 'mm-title', connected.length ? 'Manage models' : 'Connect a cloud model'));
   more.onclick = () => { closeModelMenu(); openSettings(connected.length && cloudInfo.canRunLocal ? 'local' : 'cloud'); };
@@ -383,10 +460,15 @@ async function openModelMenu(ev) {
   menu.append(acct);
   document.body.append(menu);
   // Sits just above the button, kept inside the window.
-  const r = $('model-chip').getBoundingClientRect();
-  const m = menu.getBoundingClientRect();
-  menu.style.left = `${Math.max(8, Math.min(r.left - 8, window.innerWidth - m.width - 8))}px`;
-  menu.style.top = `${Math.max(8, r.top - m.height - 6)}px`;
+  place = () => {
+    const r = $('model-chip').getBoundingClientRect();
+    menu.style.maxHeight = `${Math.max(160, r.top - 14)}px`;
+    menu.style.overflowY = 'auto';
+    const m = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(r.left - 8, window.innerWidth - m.width - 8))}px`;
+    menu.style.top = `${Math.max(8, r.top - m.height - 6)}px`;
+  };
+  place();
   const away = (e) => { if (!(e.target instanceof Element && e.target.closest('#model-menu, #model-chip'))) closeModelMenu(); };
   const esc = (e) => { if (e.key === 'Escape') closeModelMenu(); };
   window.addEventListener('mousedown', away, true);

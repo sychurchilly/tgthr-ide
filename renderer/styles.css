@@ -940,3 +940,20 @@ body.setup-window #wizard-box:not(.wsplit) .wprogress { margin-top: 22px; }
 
 /* accounts: the signed-in account is shown plainly */
 .acct-who { color: var(--text); }
+
+/* model and thinking level inside a plan */
+#model-menu { max-width: 400px; }
+.mm-chev { flex: none; width: 8px; color: var(--faint); font-size: 13px; line-height: 1; transition: transform 0.12s; }
+.mm-row.open .mm-chev { transform: rotate(90deg); }
+.mm-sub { padding: 0 0 4px 26px; }
+.mm-opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.mm-opt:hover { background: var(--hover); }
+.mm-opt .mm-name { flex: none; }
+.mm-opt .mm-note { flex: 1; min-width: 0; text-align: right; color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-opt .mm-tick { flex: none; width: 12px; color: var(--accent); font-size: 12px; }
+.mm-opt.more .mm-name { color: var(--muted); }
+.mm-levels { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; margin: 4px 10px 0; padding: 7px 0 3px; border-top: 1px solid var(--border); font-size: 12.5px; }
+.mm-levels .mm-lab { margin-right: auto; color: var(--faint); }
+.mm-level { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.mm-level:hover { color: var(--text); }
+.mm-level.on { color: var(--accent); font-weight: 500; }

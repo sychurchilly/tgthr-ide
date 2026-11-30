@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld('spark', {
   checkRun: call('check:run'),
   acpList: call('acp:list'),
   acpStatus: call('acp:status'),
+  acpChoose: call('acp:choose'),
   acpSignOut: call('acp:signOut'),
   signinStart: call('signin:start'),
   signinStop: call('signin:stop'),

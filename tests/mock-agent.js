@@ -9,11 +9,26 @@ const update = (sessionId, u) => out({ method: 'session/update', params: { sessi
 let signedIn = process.env.MOCK_SIGNED_OUT !== '1';
 console.log('Mock agent starting (this banner line is not JSON)');
 
+// What can be chosen: two models, and the bigger one has more thinking levels.
+let model = 'small';
+let level = 'low';
+const levelsOf = () => (model === 'big' ? ['default', 'low', 'medium', 'high', 'xhigh'] : ['default', 'low', 'medium']);
+const options = () => [
+  { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'default', name: 'Default (recommended)', description: 'Small' }, { value: 'small', name: 'Small', description: 'Quick' }, { value: 'big', name: 'Big', description: 'Careful' }] },
+  { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: level, options: levelsOf().map((v) => ({ value: v, name: v })) },
+  { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'auto', options: [{ value: 'auto', name: 'Auto' }] },
+];
+
 async function handle(msg) {
   if (msg.method === 'initialize') { if (process.env.MOCK_SLOW_START) await new Promise((r) => setTimeout(r, Number(process.env.MOCK_SLOW_START))); return out({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [{ id: 'login', name: 'Log in', type: 'terminal' }] } }); }
   if (msg.method === 'session/new') {
     if (!signedIn) return out({ id: msg.id, error: { code: -32000, message: 'Authentication required' } });
-    return out({ id: msg.id, result: { sessionId: 's1' } });
+    return out({ id: msg.id, result: { sessionId: 's1', configOptions: options() } });
+  }
+  if (msg.method === 'session/set_config_option') {
+    if (msg.params.configId === 'model') { model = msg.params.value; if (!levelsOf().includes(level)) level = 'low'; }
+    if (msg.params.configId === 'effort') level = msg.params.value;
+    return out({ id: msg.id, result: { configOptions: options() } });
   }
   if (msg.method === 'session/prompt') {
     const s = msg.params.sessionId;
