@@ -906,10 +906,3 @@ body.theme-light .dlg-back { background: rgba(30, 40, 60, 0.3); }
 .acct-actions { flex: none; display: flex; gap: 6px; }
 .acct-actions button { padding: 5px 14px; }
 .mm-more + .mm-more { margin-top: 0; border-top: 0; }
-
-/* ---------- setup: choose agents (tick boxes) ---------- */
-.wbox { flex: none; width: 16px; height: 16px; margin-top: 3px; border-radius: 4px; border: 1.5px solid #3a3f48; position: relative; }
-.woption.check.on .wbox { border-color: var(--accent); background: var(--accent); }
-.woption.check.on .wbox::after { content: ""; position: absolute; left: 3px; top: 3px; width: 8px; height: 4px; border-left: 2px solid var(--accent-ink); border-bottom: 2px solid var(--accent-ink); transform: rotate(-45deg); }
-.woption.check { padding: 13px 0; }
-.woption.check:disabled { opacity: 0.8; cursor: default; }

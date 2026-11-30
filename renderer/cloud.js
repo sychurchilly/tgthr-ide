@@ -129,7 +129,7 @@ async function runInTerminal(command) {
 }
 
 function renderAccounts(box) {
-  box.append(el('div', 'shint sintro', 'Use the plans you already have. Each agent signs in on its maker\'s own page; Spark starts it and never sees or stores your login.'));
+  box.append(el('div', 'shint sintro', 'Use the plans you already have. Sign in on each maker\'s own page; Spark never sees or stores your login.'));
   const list = el('div', 'acct-list');
   box.append(list);
   const draw = () => {
@@ -139,51 +139,54 @@ function renderAccounts(box) {
       const row = el('div', 'acct');
       const text = el('div', 'acct-text');
       const head = el('div', 'acct-head');
-      const state = st.installing ? [st.working || 'Installing…', '']
-        : !a.installed ? ['Not installed', '']
+      const state = st.installing ? [st.working || 'Getting it ready…', '']
+        : !a.installed ? ['Not signed in', '']
         : st.checking ? ['Checking…', '']
           : st.working ? [st.working, '']
             : st.signedIn ? ['● Signed in', 'ok']
               : st.signedIn === false ? ['Not signed in', ''] : ['', ''];
       head.append(el('span', 'acct-name', a.name), el('span', `acct-state ${state[1]}`, state[0]));
-      text.append(head, el('div', 'shint', st.problem ? st.problem : `${a.maker} account`));
+      text.append(head, el('div', 'shint', st.problem ? st.problem : a.installed ? `${a.maker} account` : `${a.maker} account · downloads about ${a.approxMB} MB the first time`));
       const actions = el('div', 'acct-actions');
       const btn = (label, cls, fn) => { const b = el('button', cls, label); b.onclick = () => fn().catch((e) => { accountState[a.id] = { ...(accountState[a.id] || {}), working: '', problem: cleanError(e) }; draw(); }); actions.append(b); return b; };
-      if (!a.installed && st.installing) {
-        // progress is shown in the status text
-      } else if (!a.installed) {
-        btn(`Install · ${a.approxMB} MB`, 'primary', async () => {
-          accountState[a.id] = { installing: true, working: 'Installing…' };
-          draw();
-          const r = await api.acpInstall(a.id);
-          agents = r.agents;
-          delete accountState[a.id];
-          draw();
-          const now = agents.find((x) => x.id === a.id);
-          if (now) check(now, true);
-        });
-      } else if (st.signedIn) {
+      if (st.installing || st.checking || st.working) {
+        // what is happening shows in the status text
+      } else if (a.installed && st.signedIn) {
         btn('Use', 'ghost', async () => { closeSettings(); await useAgent(a); });
         btn('Check again', 'ghost', () => check(a, true));
-      } else if (!st.checking && !st.working) {
-        btn('Sign in', 'primary', async () => {
-          accountState[a.id] = { ...st, working: `Waiting for you to sign in on ${a.maker}'s page…`, problem: '' };
-          draw();
-          const r = await api.acpSignIn(a.id);
-          if (r && r.terminal) {
-            accountState[a.id] = { signedIn: false, problem: '' };
-            await runInTerminal(r.terminal);
-            notice(`${a.name} is signing in from the terminal. Follow its steps, then open Settings > Accounts to confirm.`);
-            return;
-          }
-          accountState[a.id] = { signedIn: true };
-          draw();
-        });
-        btn('Check again', 'ghost', () => check(a, true));
+      } else {
+        btn('Sign in', 'primary', () => signInTo(a));
+        if (a.installed) btn('Check again', 'ghost', () => check(a, true));
       }
       row.append(text, actions);
       list.append(row);
     }
+  };
+  // One button does the whole thing: fetch the agent if Spark does not have it yet, then start its sign-in.
+  const signInTo = async (a) => {
+    if (!a.installed) {
+      accountState[a.id] = { installing: true, working: `Getting ${a.name} ready…` };
+      draw();
+      const r = await api.acpInstall(a.id);
+      agents = r.agents;
+      a = agents.find((x) => x.id === a.id) || a;
+      accountState[a.id] = { checking: true };
+      draw();
+      accountState[a.id] = await api.acpStatus(a.id); // it may already be signed in on this computer
+      draw();
+      if (accountState[a.id].signedIn) return;
+    }
+    accountState[a.id] = { working: `Waiting for you to sign in on ${a.maker}'s page…`, problem: '' };
+    draw();
+    const r = await api.acpSignIn(a.id);
+    if (r && r.terminal) {
+      accountState[a.id] = { signedIn: false, problem: '' };
+      await runInTerminal(r.terminal);
+      notice(`${a.name} is signing in from the terminal. Follow its steps, then open Settings > Accounts to confirm.`);
+      return;
+    }
+    accountState[a.id] = { signedIn: true };
+    draw();
   };
   const check = async (a, force) => {
     if (!a.installed || (accountState[a.id] && accountState[a.id].checking)) return;
@@ -198,7 +201,7 @@ function renderAccounts(box) {
     api.onAcpProgress((p) => {
       const st = accountState[p.id];
       if (!st || !st.installing) return;
-      st.working = `Installing… ${Math.round(p.bytes / 1e6)} MB`;
+      st.working = `Getting it ready… ${Math.round(p.bytes / 1e6)} MB`;
       const live = document.querySelector('.acct-list');
       if (live && live.redraw) live.redraw();
     });
@@ -261,7 +264,7 @@ async function openModelMenu(ev) {
   if (connected.length) menu.append(el('div', 'mm-head', 'Cloud'));
   for (const p of connected) row(modelLabel(p), p.name, cloudNow && p.active, () => useCloudProvider(p));
   if (agents.length) menu.append(el('div', 'mm-head', 'Installed agents'));
-  for (const a of agents) row(a.name, a.installed ? `${a.maker} · your account` : 'Not set up', !!agentNow && agentNow.id === a.id, () => useAgent(a));
+  for (const a of agents) row(a.name, a.installed ? `${a.maker} · your account` : `${a.maker} · sign in`, !!agentNow && agentNow.id === a.id, () => useAgent(a));
   const more = el('button', 'mm-row mm-more');
   more.append(el('span', 'mm-title', connected.length ? 'Manage models' : 'Connect a cloud model'));
   more.onclick = () => { closeModelMenu(); openSettings(connected.length && cloudInfo.canRunLocal ? 'local' : 'cloud'); };
@@ -528,7 +531,6 @@ function renderCloudSettings(box) {
 }
 
 // ---------- first-run setup ----------
-let installWatched = false;
 
 // Live download progress for the setup screen: one row per model, with a bar while it downloads.
 let downloadBox = null;
@@ -578,77 +580,6 @@ function showWizard(step = 'check') {
   };
   const hw = cloudInfo.hardware;
 
-  if (step === 'agents') {
-    // Optional last step: install the coding agents the user has plans for.
-    box.classList.add('wsplit');
-    const intro = el('div', 'wintro');
-    intro.append(el('div', 'wtitle', 'Add your AI accounts'));
-    intro.append(el('p', 'muted', 'If you pay for Claude, ChatGPT, Gemini, Kimi or Qwen, Spark can use that plan. Choose the ones you have and Spark installs their official coding agent for you.'));
-    const found = el('div', 'wfound');
-    found.append(el('div', 'wfound-label', 'Your login stays with them'));
-    found.append(el('div', 'wfound-note', 'You sign in on each maker\'s own page after this. Spark never sees or stores it.'));
-    intro.append(found);
-    const side = el('div', 'wside');
-    const options = el('div', 'woptions');
-    const picks = new Map();
-    const rowsOf = new Map();
-    const install = el('button', 'primary', 'Install');
-    const sync = () => {
-      const chosen = agents.filter((a) => picks.get(a.id) && !a.installed);
-      const mb = chosen.reduce((n, a) => n + a.approxMB, 0);
-      install.textContent = chosen.length ? `Install ${chosen.length} · about ${mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`}` : finishLabel;
-    };
-    const drawAgents = () => {
-      options.textContent = '';
-      for (const a of agents) {
-        const row = el('button', `woption check${picks.get(a.id) || a.installed ? ' on' : ''}`);
-        row.type = 'button';
-        row.disabled = a.installed;
-        const text = el('div', 'woption-text');
-        const head = el('div', 'woption-head');
-        head.append(el('span', 'woption-title', a.name));
-        const detail = el('div', 'woption-detail', a.installed ? 'ready' : `${a.maker} account · about ${a.approxMB} MB`);
-        text.append(head, detail);
-        row.append(el('i', 'wbox'), text);
-        row.onclick = () => { picks.set(a.id, !picks.get(a.id)); row.classList.toggle('on', !!picks.get(a.id)); sync(); };
-        rowsOf.set(a.id, { row, detail });
-        options.append(row);
-      }
-      sync();
-    };
-    side.append(options);
-    const skip = el('button', 'ghost', 'Skip');
-    skip.onclick = finish;
-    install.onclick = async () => {
-      const chosen = agents.filter((a) => picks.get(a.id) && !a.installed);
-      if (!chosen.length) return finish();
-      install.disabled = true;
-      skip.hidden = true;
-      for (const r of rowsOf.values()) r.row.disabled = true;
-      const failed = [];
-      for (const a of chosen) {
-        const r = rowsOf.get(a.id);
-        r.detail.textContent = 'Installing…';
-        try { const done = await api.acpInstall(a.id); agents = done.agents; r.detail.textContent = 'Installed'; }
-        catch (e) { failed.push(a.name); r.detail.textContent = cleanError(e); r.row.classList.remove('on'); }
-      }
-      cloudInfo = await api.settingsSet({ showAccounts: true }); // the editor opens on Settings > Accounts to sign in
-      install.disabled = false;
-      install.textContent = finishLabel;
-      install.onclick = finish;
-      if (failed.length) notice(`${failed.join(', ')} could not be installed. You can try again later in Settings > Accounts.`);
-    };
-    if (!installWatched) {
-      installWatched = true;
-      api.onAcpProgress((p) => { const r = document.querySelector(`.woption[data-agent="${p.id}"] .woption-detail`); if (r) r.textContent = `Installing… ${Math.round(p.bytes / 1e6)} MB`; });
-    }
-    actions.append(skip, install);
-    side.append(actions);
-    box.append(intro, side);
-    $('wizard').hidden = false;
-    refreshAgents().then(() => { drawAgents(); for (const [id, r] of rowsOf) r.row.dataset.agent = id; });
-    return;
-  }
   if (step === 'check') {
     // Two columns: what this is and what the computer has on the left, the choices on the right.
     box.classList.add('wsplit');
@@ -717,7 +648,7 @@ function showWizard(step = 'check') {
         if (picked === 'cloud') { await applyAc(); return showWizard('cloud'); }
         const s = cloudInfo.localSets.find((x) => x.id === picked);
         cloudInfo = await api.settingsSet({ localModels: true, localAutocomplete: true, localSet: s.id });
-        if (s.installed) return showWizard('agents');
+        if (s.installed) return await finish();
         setTimeout(() => api.serversDownload(), 2500); // once the model list has been swapped in
         showWizard('local');
       } finally { cont.disabled = false; }
@@ -735,7 +666,7 @@ function showWizard(step = 'check') {
     watchDownloads(progress);
     p('You can also connect a cloud provider now, to use while the download runs or for harder tasks.', 'muted');
     button('Connect a cloud provider too', 'ghost', () => showWizard('cloud'));
-    button('Continue', 'primary', () => showWizard('agents'));
+    button(finishLabel, 'primary', finish);
   } else {
     box.classList.add('wsplit');
     const intro = el('div', 'wintro');
@@ -751,7 +682,7 @@ function showWizard(step = 'check') {
     renderProviders(list);
     button('Back', 'ghost', () => showWizard('check'));
     actions.append(el('span', 'spacer'));
-    button('Continue', 'primary', () => showWizard('agents'));
+    button(finishLabel, 'primary', finish);
     side.append(actions);
     box.append(intro, side);
     $('wizard').hidden = false;
@@ -803,7 +734,7 @@ async function initCloud() {
   showUpdate(cloudInfo.update);
 
   if (!cloudInfo.settings.setupDone) showWizard();
-  else if (cloudInfo.settings.showAccounts) { cloudInfo = await api.settingsSet({ showAccounts: false }); openSettings('accounts'); }
+
 }
 
 Object.assign(window.__ui, {
