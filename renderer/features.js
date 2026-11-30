@@ -808,14 +808,54 @@ function setActivity(text, waiting = false) {
   $('activity').classList.toggle('waiting', waiting);
 }
 
+// What happened during the current request, for the one-line summary shown when it ends.
+let turn = null;
+const newTurn = () => ({ edited: new Set(), read: new Set(), commands: 0, searches: 0, outcome: null, ms: null });
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function turnSummary(t) {
+  const parts = [];
+  if (t.edited.size) parts.push(`edited ${plural(t.edited.size, 'file', 'files')}`);
+  else if (t.read.size) parts.push(`read ${plural(t.read.size, 'file', 'files')}`);
+  if (t.commands) parts.push(`ran ${plural(t.commands, 'command', 'commands')}`);
+  if (!parts.length && t.searches) parts.push(`searched ${plural(t.searches, 'time', 'times')}`);
+  return parts.join(' · ');
+}
+
+function showSpeed(e) {
+  const box = $('activity-speed');
+  box.hidden = false;
+  box.textContent = `${e.tps >= 100 ? Math.round(e.tps) : e.tps.toFixed(1)} tok/s`;
+  box.title = e.live || e.basis === 'generation'
+    ? 'Tokens written per second, as measured by the model running on this computer.'
+    : 'Tokens written per second for the last request: the token count from the provider divided by the whole request time, including the wait before the first word.';
+}
+
+// The strip above the message box. While the assistant works it says what is happening right now;
+// afterwards it keeps a short summary of what just ran.
 function activityBusy(b) {
   clearInterval(actTimer);
-  $('activity').hidden = !b;
-  if (!b) return;
-  actStart = Date.now();
-  setActivity('Thinking…');
-  $('activity-time').textContent = '0s';
-  actTimer = setInterval(() => { $('activity-time').textContent = clock(Date.now() - actStart); }, 1000);
+  const box = $('activity');
+  if (b) {
+    turn = newTurn();
+    box.hidden = false;
+    box.className = 'busy';
+    $('activity-speed').hidden = true;
+    actStart = Date.now();
+    setActivity('Thinking…');
+    $('activity-time').textContent = '0s';
+    actTimer = setInterval(() => { $('activity-time').textContent = clock(Date.now() - actStart); }, 1000);
+    return;
+  }
+  if (!turn || !turn.outcome) { box.hidden = true; turn = null; return; } // a chat was switched or cleared
+  const took = clock(turn.ms ?? (Date.now() - actStart));
+  const what = turnSummary(turn);
+  box.className = turn.outcome;
+  $('activity-time').textContent = took;
+  setActivity(turn.outcome === 'done' ? (what ? `Done: ${what}` : 'Done')
+    : turn.outcome === 'stopped' ? (what ? `Stopped by you: ${what}` : 'Stopped by you')
+      : (what ? `Stopped by a problem: ${what}` : 'Stopped by a problem (see the message above)'));
+  turn = null;
 }
 
 const ACT_VERB = { list_dir: 'Looking in', read_file: 'Reading', search: 'Searching for', edit_file: 'Editing', write_file: 'Writing', run_command: 'Running' };
@@ -831,6 +871,17 @@ function activityEvent(e) {
   else if (e.type === 'phase') setActivity(e.text);
   else if (e.type === 'brief_review') setActivity('Waiting for you to review the prompt', true);
   else if (e.type === 'brief') setActivity('Coder is starting…');
+  if (e.type === 'speed') showSpeed(e);
+  if (turn) {
+    if (e.type === 'tool' && e.phase === 'end' && e.ok !== false) {
+      const p = e.args && e.args.path;
+      if ((e.name === 'edit_file' || e.name === 'write_file') && p) turn.edited.add(p);
+      else if (e.name === 'read_file' && p) turn.read.add(p);
+      else if (e.name === 'search') turn.searches++;
+    }
+    if (e.type === 'cmd' && e.phase === 'end') turn.commands++;
+    if (e.type === 'done' || e.type === 'stopped' || e.type === 'error') { turn.outcome = e.type; if (typeof e.ms === 'number') turn.ms = e.ms; }
+  }
   if (e.type === 'done' || e.type === 'stopped' || e.type === 'error') closeBriefCard();
 }
 

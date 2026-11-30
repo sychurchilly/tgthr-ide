@@ -15,6 +15,7 @@ const { Sensors } = require('./sensors');
 const { chatToMarkdown } = require('./chatlog');
 
 let win = null;
+let setupWin = null; // the first-run setup window, shown before the editor
 let ws = null;
 let agent = null;
 let servers = null;
@@ -138,6 +139,7 @@ const settingsInfo = () => {
     canRunLocal: canRunLocal(hardware.gb),
     canRunAutocomplete: canRunAutocomplete(hardware.gb),
     localDownloadBytes: totalBytes(TIERS.large.models),
+    defaultFolder: defaultProjectDir(),
     localSet: resolveSet(s.localSet, hardware.gb),
     recommended: recommended(hardware.gb),
     localSets: Object.entries(LOCAL_SETS).map(([id, set]) => ({
@@ -251,7 +253,7 @@ function applyTitlebar(theme) {
 }
 
 function toWindow(channel, payload) {
-  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  for (const w of [win, setupWin]) if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
 }
 
 // ---------- sessions: chat, proposed edits and open tabs, saved per folder ----------
@@ -360,7 +362,7 @@ function record(event) {
     const last = t[t.length - 1];
     if (last && last.type === 'token' && last.agent === event.agent) last.text += event.text;
     else t.push({ type: 'token', agent: event.agent, kind: 'content', text: event.text });
-  } else if (event.type === 'changes' || event.type === 'tool_stream' || event.type === 'context' || event.type === 'cmd' || event.type === 'brief_review' || event.type === 'phase' || event.type === 'usage') {
+  } else if (event.type === 'changes' || event.type === 'tool_stream' || event.type === 'context' || event.type === 'cmd' || event.type === 'brief_review' || event.type === 'phase' || event.type === 'usage' || event.type === 'speed') {
     // the change list is saved with the agent state; live typing and the context meter are not replayed
   } else if (event.type === 'approval') {
     t.push({ type: 'notice', text: `Asked to run: ${event.command}` });
@@ -420,6 +422,15 @@ function setRoot(root) {
   agent.loadState(activeChat().agent);
   const recents = [ws.root, ...(loadState().recents || []).filter((p) => p !== ws.root)].slice(0, 8);
   saveState({ root: ws.root, recents });
+}
+
+// Where Spark works when no folder has been opened: DocumentsSpark Projects.
+function defaultProjectDir() {
+  const choices = process.env.SPARK_USER_DATA ? [userDir('Projects')] : [path.join(app.getPath('documents'), 'Spark Projects'), userDir('Projects')];
+  for (const dir of choices) {
+    try { fs.mkdirSync(dir, { recursive: true }); return dir; } catch { /* try the next place */ }
+  }
+  return os.homedir();
 }
 
 const publicState = () => (ws ? { root: ws.root, name: ws.name } : { root: null, name: null });
@@ -696,9 +707,45 @@ function registerIpc() {
   ipcMain.handle('servers:download', () => { servers.downloadMissing(); });
   ipcMain.handle('servers:cancel', () => { servers.cancelDownload(); });
   ipcMain.handle('servers:retry', () => { servers.retry(); });
+
+  // The setup window has finished: open the editor, then close setup.
+  ipcMain.handle('setup:finish', () => {
+    saveState({ settings: { ...getSettings(), setupDone: true } });
+    if (!win) startMain();
+    if (setupWin && !setupWin.isDestroyed()) setupWin.close();
+    return true;
+  });
 }
 
 // ---------- window ----------
+
+const windowChrome = () => ({
+  backgroundColor: TITLEBAR[getSettings().theme]?.color || '#0d0e10',
+  icon: path.join(__dirname, 'assets', 'icon-256.png'),
+  // macOS draws its own window buttons on the left; Windows needs the overlay on the right.
+  titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+  ...(process.platform === 'darwin' ? {} : { titleBarOverlay: TITLEBAR[getSettings().theme] || TITLEBAR.dark }),
+  show: false,
+  webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+});
+
+// First run: a small window of its own that checks the computer and asks how to run models.
+// The editor only opens once this is finished.
+function createSetupWindow() {
+  setupWin = new BrowserWindow({ width: 780, height: 860, minWidth: 620, minHeight: 600, center: true, ...windowChrome() });
+  setupWin.once('ready-to-show', () => setupWin.show());
+  setupWin.on('closed', () => { setupWin = null; });
+  setupWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  setupWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  setupWin.loadFile(path.join(__dirname, 'renderer', 'setup.html'));
+  if (process.env.SPARK_SELFTEST) runSelfTest(setupWin);
+}
+
+// Open the editor and start the local models.
+function startMain() {
+  createWindow();
+  servers.ensureAll().then(() => servers.watch());
+}
 
 function createWindow() {
   const b = loadState().bounds || {};
@@ -735,23 +782,27 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  if (process.env.SPARK_SELFTEST) runSelfTest();
+  if (process.env.SPARK_SELFTEST && !selfTested) runSelfTest(win);
 }
 
 // Developer check: load the UI, capture a screenshot and the console, then quit.
-function runSelfTest() {
+let selfTested = false;
+function runSelfTest(target) {
+  selfTested = true;
   const outDir = process.env.SPARK_SELFTEST;
   const log = [];
-  win.webContents.on('console-message', (e) => log.push(`[${e.level}] ${e.message} (${e.sourceId}:${e.lineNumber})`));
-  win.webContents.once('did-finish-load', async () => {
+  target.webContents.on('console-message', (e) => log.push(`[${e.level}] ${e.message} (${e.sourceId}:${e.lineNumber})`));
+  target.webContents.once('did-finish-load', async () => {
     try {
       await new Promise((r) => setTimeout(r, Number(process.env.SPARK_SELFTEST_DELAY || 3500)));
       if (process.env.SPARK_SELFTEST_JS) {
-        const res = await win.webContents.executeJavaScript(process.env.SPARK_SELFTEST_JS);
+        const res = await target.webContents.executeJavaScript(process.env.SPARK_SELFTEST_JS);
         log.push(`[js result] ${JSON.stringify(res)}`);
         await new Promise((r) => setTimeout(r, Number(process.env.SPARK_SELFTEST_WAIT || 2500)));
       }
-      const img = await win.webContents.capturePage();
+      // A test that finishes setup ends up in the editor window: capture whichever is open.
+      const shown = target.isDestroyed() ? win : target;
+      const img = await shown.webContents.capturePage();
       fs.writeFileSync(path.join(outDir, 'shot.png'), img.toPNG());
     } catch (err) {
       log.push(`[selftest error] ${err.stack || err}`);
@@ -769,9 +820,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
+    const w = win || setupWin;
+    if (!w) return;
+    if (w.isMinimized()) w.restore();
+    w.focus();
   });
 
   app.whenReady().then(async () => {
@@ -794,10 +846,10 @@ if (!app.requestSingleInstanceLock()) {
       emit: (snapshot) => toWindow('servers:status', snapshot),
     });
     const start = process.env.SPARK_ROOT || loadState().root;
-    if (start && fs.existsSync(start)) setRoot(start);
+    // With no folder chosen yet, work out of Spark's own projects folder so the editor is usable straight away.
+    setRoot(start && fs.existsSync(start) ? start : defaultProjectDir());
     registerIpc();
-    createWindow();
-    servers.ensureAll().then(() => servers.watch());
+    if (getSettings().setupDone) startMain(); else createSetupWindow();
     sensors = new Sensors((snapshot) => toWindow('sensors', snapshot));
     sensors.start();
     checkForUpdate();

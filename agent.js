@@ -43,6 +43,7 @@ async function streamChat(base, body, onDelta, signal, opts = {}) {
   let buf = '';
   let finish = null;
   let usage = null;
+  let timings = null;
   for await (const chunk of res.body) {
     buf += dec.decode(chunk, { stream: true });
     let nl;
@@ -56,6 +57,8 @@ async function streamChat(base, body, onDelta, signal, opts = {}) {
       try { j = JSON.parse(data); } catch { continue; }
       if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
       if (j.usage) usage = j.usage;
+      // llama.cpp reports its own measured generation speed with each token when asked to.
+      if (j.timings) { timings = j.timings; if (opts.timings) onDelta({ kind: 'timings', tps: j.timings.predicted_per_second, n: j.timings.predicted_n }); }
       const c = j.choices && j.choices[0];
       if (!c) continue;
       const d = c.delta || {};
@@ -76,7 +79,7 @@ async function streamChat(base, body, onDelta, signal, opts = {}) {
   }
   msg.tool_calls = msg.tool_calls.filter(Boolean);
   if (!msg.tool_calls.length) delete msg.tool_calls;
-  return { msg, finish, usage };
+  return { msg, finish, usage, timings };
 }
 
 // The plain fields every chat service understands (drops provider-specific extras kept in memory).
@@ -92,9 +95,9 @@ const wire = (messages) => messages.map((m) => {
 // inputTotal (everything the model read), and cost (only when the provider itself reports it).
 async function runChat(backend, messages, tools, onDelta, signal, localBody = {}) {
   if (!backend) {
-    const r = await streamChat(ENDPOINTS.coder, { messages: wire(messages), ...(tools ? { tools } : {}), temperature: 0.15, ...localBody }, onDelta, signal);
+    const r = await streamChat(ENDPOINTS.coder, { messages: wire(messages), ...(tools ? { tools } : {}), temperature: 0.15, timings_per_token: true, ...localBody }, onDelta, signal, { timings: true });
     const u = r.usage || {};
-    return { msg: r.msg, usage: { input: u.prompt_tokens || 0, output: u.completion_tokens || 0, cacheRead: 0, cacheWrite: 0, inputTotal: u.prompt_tokens || 0, cost: null } };
+    return { msg: r.msg, tps: r.timings && r.timings.predicted_n > 0 ? r.timings.predicted_per_second : null, usage: { input: u.prompt_tokens || 0, output: u.completion_tokens || 0, cacheRead: 0, cacheWrite: 0, inputTotal: u.prompt_tokens || 0, cost: null } };
   }
   if (backend.kind === 'anthropic') {
     const r = await chatAnthropic({ apiKey: backend.apiKey, model: backend.model, messages, tools, onDelta, signal, baseURL: backend.baseUrl || undefined });
@@ -367,7 +370,19 @@ class Agent {
 
   // A model call that also keeps the running totals for cloud use.
   async call(messages, tools, onDelta, signal) {
-    const r = await runChat(this.backend, messages, tools, onDelta, signal);
+    const started = Date.now();
+    let lastShown = 0;
+    const tap = (d) => {
+      if (d.kind !== 'timings') return onDelta(d);
+      // Live speed while a local model writes: the server's own measurement, shown twice a second.
+      if (d.n >= 8 && d.tps > 0 && Date.now() - lastShown > 500) { lastShown = Date.now(); this.emit({ type: 'speed', tps: d.tps, live: true }); }
+    };
+    const r = await runChat(this.backend, messages, tools, tap, signal);
+    // Local: the server's measured generation speed. Cloud: tokens written divided by the whole
+    // request time (which includes the wait before the first token, so it never overstates).
+    const secs = (Date.now() - started) / 1000;
+    const tps = this.backend ? (r.usage && r.usage.output > 0 && secs > 0 ? r.usage.output / secs : null) : r.tps;
+    if (tps) this.emit({ type: 'speed', tps, tokens: r.usage ? r.usage.output : 0, basis: this.backend ? 'request' : 'generation' });
     this.addSpend(r.usage);
     return r;
   }

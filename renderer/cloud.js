@@ -20,7 +20,7 @@ async function refreshCloudInfo() {
 // ---------- which models answer: the switch and the cloud marker ----------
 
 function syncMode() {
-  if (!cloudInfo) return;
+  if (!cloudInfo || !$('mode')) return; // the setup window has no chat panel
   const sel = $('mode');
   sel.hidden = !cloudInfo.localReady; // a choice only exists where local models are set up
   sel.value = effectiveMode();
@@ -50,7 +50,7 @@ async function cloudGate() {
   const p = activeProvider();
   if (!p || !p.model) {
     notice('No cloud model is connected yet. Connect a provider and choose a model in Settings.');
-    openSettings();
+    openSettings('cloud');
     return false;
   }
   if (!cloudInfo.settings.cloudNoticeSeen) {
@@ -221,9 +221,8 @@ function renderProviders(container) {
   draw();
 }
 
-// The "Models" part of the Settings screen.
-function renderModelSettings(box) {
-  box.append(el('div', 'ssection', 'Local models'));
+// The "Local models" page of Settings.
+function renderLocalSettings(box) {
   const hw = `This computer has about ${cloudInfo.hardware.gb} GB of GPU memory (${cloudInfo.hardware.source}).`;
   if (cloudInfo.canRunLocal) {
     const c = el('input');
@@ -259,17 +258,45 @@ function renderModelSettings(box) {
     c.onchange = async () => { cloudInfo = await api.settingsSet({ localAutocomplete: c.checked }); };
     box.append(field('Local autocomplete', `A small model for suggestions as you type. Runs on this computer and never uses the cloud (${gbOf(cloudInfo.autocompleteBytes)} download).`, c));
   }
-  box.append(el('div', 'ssection', 'Cloud providers'));
-  box.append(el('div', 'shint', 'Connect one or more, then pick which to use. In cloud mode your messages and the code the assistant reads are sent to that provider, and your account there is charged.'));
+}
+
+// The "Cloud providers" page of Settings.
+function renderCloudSettings(box) {
+  box.append(el('div', 'shint sintro', 'Connect one or more, then pick which to use. In cloud mode your messages and the code the assistant reads are sent to that provider, and your account there is charged.'));
   const list = el('div', 'plist');
   box.append(list);
   renderProviders(list);
-  const again = el('button', 'ghost', 'Run setup again');
-  again.onclick = () => { closeSettings(); showWizard(); };
-  box.append(field('First-run setup', 'Check this computer again and choose how to run models.', again));
 }
 
 // ---------- first-run setup ----------
+
+// Live download progress for the setup screen: one row per model, with a bar while it downloads.
+let downloadBox = null;
+let downloadsWatched = false;
+function drawDownloads(snap) {
+  if (!downloadBox || !downloadBox.isConnected || !snap) return;
+  downloadBox.textContent = '';
+  for (const m of Object.values(snap.models)) {
+    const row = el('div', 'wprow');
+    const pct = m.bytes ? Math.min(100, ((m.received || 0) / m.bytes) * 100) : 0;
+    const state = m.state === 'downloading' ? `${Math.floor(pct)}% of ${gbOf(m.bytes)}`
+      : m.state === 'missing' ? `Waiting · ${gbOf(m.bytes)}`
+        : m.state === 'error' ? (m.message || 'Something went wrong.')
+          : m.state === 'starting' ? 'Downloaded · loading into memory' : m.state === 'ready' ? 'Ready' : 'Downloaded';
+    row.append(el('span', 'wpname', m.label), el('span', `wpstate${m.state === 'error' ? ' bad' : m.state === 'ready' ? ' good' : ''}`, state));
+    const bar = el('div', 'wpbar');
+    const fill = el('i');
+    fill.style.width = `${m.state === 'downloading' ? pct : m.state === 'missing' || m.state === 'error' ? 0 : 100}%`;
+    bar.append(fill);
+    row.append(bar);
+    downloadBox.append(row);
+  }
+}
+function watchDownloads(container) {
+  downloadBox = container;
+  if (!downloadsWatched) { downloadsWatched = true; api.onServersStatus(drawDownloads); }
+  api.serversGet().then(drawDownloads).catch(() => {});
+}
 
 function closeWizard() { $('wizard').hidden = true; }
 
@@ -280,7 +307,14 @@ function showWizard(step = 'check') {
   const p = (text, cls) => box.append(el('p', cls || null, text));
   const actions = el('div', 'wactions');
   const button = (label, cls, fn) => { const b = el('button', cls, label); b.onclick = fn; actions.append(b); return b; };
-  const finish = async () => { cloudInfo = await api.settingsSet({ setupDone: true }); closeWizard(); syncMode(); };
+  const inSetupWindow = !!window.SETUP_WINDOW;
+  const finishLabel = inSetupWindow ? 'Open Spark' : 'Finish';
+  const finish = async () => {
+    cloudInfo = await api.settingsSet({ setupDone: true });
+    if (inSetupWindow) return api.setupFinish(); // opens the editor and closes this window
+    closeWizard();
+    syncMode();
+  };
   const hw = cloudInfo.hardware;
 
   if (step === 'check') {
@@ -351,10 +385,13 @@ function showWizard(step = 'check') {
     button('Skip: just use the editor for now', 'ghost', async () => { await applyAc(); await finish(); });
   } else if (step === 'local') {
     h('Downloading the local models');
-    p('The download has started and continues in the background. Progress is shown at the top of the Assistant panel, and it resumes if interrupted. The assistant is ready when the dots in the bottom bar turn green.');
+    p('This is a one-time download. It carries on in the background and picks up where it left off if interrupted, so you can open the editor while it runs. The assistant is ready when the dots in the bottom bar turn green.');
+    const progress = el('div', 'wprogress');
+    box.append(progress);
+    watchDownloads(progress);
     p('You can also connect a cloud provider now, to use while the download runs or for harder tasks.', 'muted');
     button('Connect a cloud provider too', 'ghost', () => showWizard('cloud'));
-    button('Finish', 'primary', finish);
+    button(finishLabel, 'primary', finish);
   } else {
     h('Connect a cloud provider');
     p('Pick a provider, connect it, and choose a model. You can change this any time in Settings.');
@@ -362,7 +399,7 @@ function showWizard(step = 'check') {
     box.append(list);
     renderProviders(list);
     button('Back', 'ghost', () => showWizard('check'));
-    button('Finish', 'primary', finish);
+    button(finishLabel, 'primary', finish);
   }
   box.append(actions);
   $('wizard').hidden = false;
@@ -375,7 +412,7 @@ async function initCloud() {
   if (!cloudInfo) return;
 
   $('mode').onchange = () => { chatMode = $('mode').value === 'cloud' ? 'cloud' : 'local'; syncMode(); saveUi(); };
-  $('cloud-badge').onclick = () => openSettings();
+  $('cloud-badge').onclick = () => openSettings('cloud');
   syncMode();
 
   // The context meter also carries this chat's usage totals.

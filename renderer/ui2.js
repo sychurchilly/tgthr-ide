@@ -1,5 +1,5 @@
 'use strict';
-/* global monaco, $, api, el, editor, term, aterm, tabs, activePath, review, hasFolder, pendingChanges, notice, cleanError,
+/* global renderLocalSettings, renderCloudSettings, showWizard, monaco, $, api, el, editor, term, aterm, tabs, activePath, review, hasFolder, pendingChanges, notice, cleanError,
    openFile, closeTab, saveTab, isDirty, activate, refreshTree, renderTabs, showMenu, projectFiles, filesChanged,
    keepChange, undoChange, fitTerminal, atermFit, updateSaveUi, toggleHistory, saveUi, syncModeUi, openFolder, showCenter */
 
@@ -109,44 +109,90 @@ function mirrorOf(getState, toggle) {
   return c;
 }
 
-async function openSettings() {
+// Settings: a list of pages on the left, one page of options on the right.
+const SETTINGS_PAGES = [
+  ['general', 'General', 'Look, editor and project folder'],
+  ['assistant', 'Assistant', 'How your messages are handled'],
+  ['local', 'Local models', 'Models that run on this computer'],
+  ['cloud', 'Cloud providers', 'Accounts and API keys'],
+  ['advanced', 'Advanced', 'Temperature, logs and setup'],
+];
+let settingsPage = 'general';
+
+async function openSettings(page) {
+  if (typeof page === 'string' && SETTINGS_PAGES.some((p) => p[0] === page)) settingsPage = page;
   try { appInfo = await api.settingsGet(); cloudInfo = appInfo; } catch { /* use what we have */ }
   const s = cfg();
   const box = $('settings-box');
   box.textContent = '';
+
+  const nav = el('nav', 'snav');
+  nav.append(el('div', 'snav-title', 'Settings'));
+  for (const [id, label] of SETTINGS_PAGES) {
+    const b = el('button', `snav-item${id === settingsPage ? ' on' : ''}`, label);
+    b.onclick = () => openSettings(id);
+    nav.append(b);
+  }
+  nav.append(el('span', 'spacer'), el('div', 'snav-version', appInfo ? `Spark ${appInfo.version}` : ''));
+
+  const pane = el('div', 'spane');
+  const current = SETTINGS_PAGES.find((p) => p[0] === settingsPage);
   const head = el('div', 'shead');
+  const titles = el('div');
+  titles.append(el('div', 'stitle', current[1]), el('div', 'ssub', current[2]));
   const close = el('button', 'ghost', 'Close');
   close.onclick = closeSettings;
-  head.append(el('span', null, 'Settings'), close);
-  box.append(head);
+  head.append(titles, close);
+  const body = el("div", "spage");
+  pane.append(head, body);
+  box.append(nav, pane);
 
-  box.append(el('div', 'ssection', 'Appearance'));
-  box.append(field('Theme', null, selectOf([['dark', 'Dark'], ['light', 'Light']], s.theme, (v) => setSetting({ theme: v }))));
-  box.append(field('Text size', 'Editor and terminal.', numberOf(s.fontSize, 10, 24, (n) => setSetting({ fontSize: n }))));
-
-  box.append(el('div', 'ssection', 'Editor'));
-  box.append(field('Auto-save', 'Saves a moment after you stop typing, and when you switch to another app.',
-    mirrorOf(() => $('autosave-toggle').classList.contains('on'), () => $('autosave-toggle').click())));
-  box.append(field('Autocomplete', 'Grey suggestions as you type; Tab accepts.',
-    mirrorOf(() => !/off/i.test($('ac-label').textContent), () => $('ac-toggle').click())));
-
-  box.append(el('div', 'ssection', 'Assistant (for this project)'));
+  const section = (title) => body.append(el('div', 'ssection', title));
   const mirrorBox = (id) => mirrorOf(() => $(id).checked, () => { $(id).checked = !$(id).checked; $(id).dispatchEvent(new Event('change')); });
-  box.append(field('Orchestrator', 'Rewrites your message into a clearer prompt before the coder sees it.', mirrorBox('use-orch')));
-  box.append(field('Review prompts', 'Show each improved prompt for editing before it is sent.', mirrorBox('use-review')));
-  box.append(field('Think', 'Let the orchestrator reason first. Slower.', mirrorBox('think')));
 
-  renderModelSettings(box);
-
-  box.append(el('div', 'ssection', 'Temperature warning'));
-  box.append(field('Amber at', 'Degrees Celsius.', numberOf(s.warmAt, 40, 110, (n) => setSetting({ warmAt: n }))));
-  box.append(field('Red at', 'Degrees Celsius.', numberOf(s.hotAt, 41, 120, (n) => setSetting({ hotAt: n }))));
-
-  box.append(el('div', 'ssection', 'Data'));
-  const logBtn = el('button', 'ghost', 'Show file');
-  logBtn.onclick = async () => { const p = await api.trainingReveal(); if (!p) notice('No prompts have been logged yet.'); };
-  box.append(field('Prompt log', 'Every improved prompt is saved on this computer for testing or fine-tuning the orchestrator.', logBtn));
-  box.append(el('div', 'shint sversion', appInfo ? `Spark ${appInfo.version}` : ''));
+  if (settingsPage === 'general') {
+    section('Appearance');
+    body.append(field('Theme', null, selectOf([['dark', 'Dark'], ['light', 'Light']], s.theme, (v) => setSetting({ theme: v }))));
+    body.append(field('Text size', 'Editor and terminal.', numberOf(s.fontSize, 10, 24, (n) => setSetting({ fontSize: n }))));
+    section('Editor');
+    body.append(field('Auto-save', 'Saves a moment after you stop typing, and when you switch to another app.',
+      mirrorOf(() => $('autosave-toggle').classList.contains('on'), () => $('autosave-toggle').click())));
+    body.append(field('Autocomplete', 'Grey suggestions as you type; Tab accepts.',
+      mirrorOf(() => !/off/i.test($('ac-label').textContent), () => $('ac-toggle').click())));
+    section('Project folder');
+    const st = await api.getState();
+    const change = el('button', 'ghost', 'Open another folder');
+    change.onclick = async () => { closeSettings(); openFolder(); };
+    body.append(field('Working in', st.root || 'No folder open', change));
+    if (appInfo && appInfo.defaultFolder) {
+      const isDefault = st.root === appInfo.defaultFolder;
+      const go = el('button', 'ghost', isDefault ? 'In use' : 'Use it');
+      go.disabled = isDefault;
+      go.onclick = () => { closeSettings(); openFolder(appInfo.defaultFolder); };
+      body.append(field('Spark\'s own folder', `${appInfo.defaultFolder}. Spark works here until you open a folder of your own.`, go));
+    }
+  } else if (settingsPage === 'assistant') {
+    section('For this project');
+    body.append(field('Orchestrator', 'Rewrites your message into a clearer prompt before the coder sees it. Local models only.', mirrorBox('use-orch')));
+    body.append(field('Review prompts', 'Show each improved prompt for editing before it is sent.', mirrorBox('use-review')));
+    body.append(field('Think', 'Let the orchestrator reason first. Slower.', mirrorBox('think')));
+  } else if (settingsPage === 'local') {
+    renderLocalSettings(body);
+  } else if (settingsPage === 'cloud') {
+    renderCloudSettings(body);
+  } else {
+    section('Temperature warning');
+    body.append(field('Amber at', 'Degrees Celsius.', numberOf(s.warmAt, 40, 110, (n) => setSetting({ warmAt: n }))));
+    body.append(field('Red at', 'Degrees Celsius.', numberOf(s.hotAt, 41, 120, (n) => setSetting({ hotAt: n }))));
+    section('Data');
+    const logBtn = el('button', 'ghost', 'Show file');
+    logBtn.onclick = async () => { const p = await api.trainingReveal(); if (!p) notice('No prompts have been logged yet.'); };
+    body.append(field('Prompt log', 'Every improved prompt is saved on this computer for testing or fine-tuning the orchestrator.', logBtn));
+    section('Setup');
+    const again = el('button', 'ghost', 'Run setup again');
+    again.onclick = () => { closeSettings(); showWizard(); };
+    body.append(field('First-run setup', 'Check this computer again and choose how to run models.', again));
+  }
 
   $('settings').hidden = false;
 }
