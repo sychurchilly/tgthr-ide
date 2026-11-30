@@ -512,38 +512,50 @@ async function liveStep(s) {
 // appears, then settle on exactly what is on disk.
 const agentTyping = new Set(); // files being shown this way (nothing saves them meanwhile)
 const agentEdits = new Map();  // path -> the run in progress, so a second change waits its turn
-function showAgentEdit(path) {
+function showAgentEdit(path, before, after) {
   const prev = agentEdits.get(path) || Promise.resolve();
-  const run = prev.then(() => playAgentEdit(path)).catch(() => {});
+  const run = prev.then(() => playAgentEdit(path, before, after)).catch(() => {});
   agentEdits.set(path, run);
   run.finally(() => { if (agentEdits.get(path) === run) agentEdits.delete(path); });
 }
-async function playAgentEdit(path) {
-  let disk;
-  try { disk = (await api.readFile(path)).replace(/\r\n/g, '\n'); } catch { return liveSettle(path); } // deleted, or not text
+async function playAgentEdit(path, before, after) {
+  if (typeof after !== 'string') { await followFile(path); return liveSettle(path); } // deleted, too large, or not text
   await followFile(path, true);
   const t = tabs.get(path);
   if (!t || t.model.isDisposed()) return liveSettle(path);
-  const old = t.isNew ? '' : t.model.getValue().replace(/\r\n/g, '\n');
-  if (old !== disk) {
+  const old = String(before || '').replace(/\r\n/g, '\n');
+  const next = after.replace(/\r\n/g, '\n');
+  if (old !== next) {
     agentTyping.add(path);
     try {
+      t.model.setEOL(monaco.editor.EndOfLineSequence.LF);
       // Keep what is unchanged at the start and end; write in only the part that differs.
       let a = 0;
-      const max = Math.min(old.length, disk.length);
-      while (a < max && old[a] === disk[a]) a++;
+      const max = Math.min(old.length, next.length);
+      while (a < max && old[a] === next[a]) a++;
       let b = 0;
-      while (b < max - a && old[old.length - 1 - b] === disk[disk.length - 1 - b]) b++;
-      const head = disk.slice(0, a);
-      const mid = disk.slice(a, disk.length - b);
-      const tail = disk.slice(disk.length - b);
-      const steps = Math.max(1, Math.min(mid.length, 60, Math.max(10, Math.ceil(mid.length / 14)))); // long enough to see, short enough not to wait
-      for (let i = 1; i <= steps; i++) {
-        if (tabs.get(path) !== t || t.model.isDisposed()) break;
-        const part = mid.slice(0, Math.ceil((mid.length * i) / steps));
-        t.model.setValue(head + part + tail);
-        markLive(t.model, head.length, head.length + part.length);
-        await new Promise((r) => setTimeout(r, 28));
+      while (b < max - a && old[old.length - 1 - b] === next[next.length - 1 - b]) b++;
+      const head = next.slice(0, a);
+      const mid = next.slice(a, next.length - b);
+      const tail = next.slice(next.length - b);
+      // Start from the file as it was, with the replaced part taken out, then write the new part in.
+      t.model.setValue(head + tail);
+      if (mid.length) {
+        // About 250 characters a second, never under a second or over seven, so it reads as writing.
+        const total = Math.min(7000, Math.max(1000, mid.length * 4));
+        const started = performance.now();
+        let shownTo = 0;
+        while (shownTo < mid.length) {
+          if (tabs.get(path) !== t || t.model.isDisposed()) break;
+          const want = Math.min(mid.length, Math.ceil(((performance.now() - started) / total) * mid.length));
+          if (want > shownTo) {
+            const at = t.model.getPositionAt(head.length + shownTo);
+            t.model.applyEdits([{ range: monaco.Range.fromPositions(at), text: mid.slice(shownTo, want) }]);
+            shownTo = want;
+            markLive(t.model, head.length, head.length + shownTo);
+          }
+          await new Promise((r) => setTimeout(r, 16));
+        }
       }
     } finally { agentTyping.delete(path); }
   }
@@ -552,6 +564,7 @@ async function playAgentEdit(path) {
 
 // After the edit has really been written (or refused), show exactly what is on disk.
 async function liveSettle(path) {
+  if (agentTyping.has(path)) return; // being written in right now; it settles itself when done
   const t = tabs.get(path);
   if (t) {
     try {
@@ -796,7 +809,7 @@ function handleEvent(e) {
     case 'brief': showBrief(e); break;
     case 'phase': break;
     case 'plan': break;
-    case 'file_written': if (!replaying) showAgentEdit(normPath(e.path)); break;
+    case 'file_written': if (!replaying) showAgentEdit(normPath(e.path), e.before, e.after); break;
     case 'tool': {
       if (!replaying && e.args.path !== undefined) {
         const p = normPath(e.args.path);
@@ -806,7 +819,8 @@ function handleEvent(e) {
             if (line > 1 && activePath === p && !review) editor.revealLineNearTop(line);
           });
         }
-        if (e.phase === 'end' && (e.name === 'edit_file' || e.name === 'write_file')) liveSettle(p);
+        // An installed agent's change is written in by the file_written event that follows; settling here would cut across it.
+        if (e.phase === 'end' && (e.name === 'edit_file' || e.name === 'write_file') && !e.external) liveSettle(p);
       }
       if (e.phase === 'start') {
         const row = el('div', 'tool running');
