@@ -487,21 +487,6 @@ body.theme-light .live-line, body.theme-light .inline-line { background: rgba(47
 .acnote { color: var(--muted); padding: 14px 16px; font: 13px var(--ui); white-space: normal; }
 
 /* ---------- file icons and git colours ---------- */
-.ficon { flex: none; width: 9px; height: 9px; border-radius: 2px; background: #6b7280; margin: 0 1px 0 -2px; }
-.ficon.k-js { background: #e8c547; }
-.ficon.k-ts { background: #4c9bf5; }
-.ficon.k-py { background: #5fb878; }
-.ficon.k-css { background: #b58df2; }
-.ficon.k-html { background: #f08a4b; }
-.ficon.k-json { background: #d9a441; }
-.ficon.k-md { background: #94a0b4; }
-.ficon.k-cfg { background: #7f8a99; }
-.ficon.k-img { background: #e879a6; }
-.ficon.k-go { background: #4fc3d9; }
-.ficon.k-rs { background: #d98a5f; }
-.ficon.k-java { background: #d96a5f; }
-.ficon.k-php { background: #8a8fd9; }
-.ficon.k-rb { background: #d94f5f; }
 .row.git-m .label { color: var(--amber); }
 .row.git-a .label { color: var(--green); }
 .row.agent-changed .label { color: var(--accent); }
@@ -888,3 +873,24 @@ body.theme-light .dlg-back { background: rgba(30, 40, 60, 0.3); }
 
 /* ---------- command palette ---------- */
 .pitem .keys { margin-left: auto; padding-left: 16px; color: var(--faint); font: 11.5px var(--mono); }
+
+/* ---------- files panel: icons for each kind of file (design A) ---------- */
+.fi { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; display: block; }
+#project-head { gap: 0; padding: 8px 8px 8px; border-bottom: 1px solid var(--border); }
+.ph-row { gap: 4px; min-height: 30px; }
+.ph-path { display: flex; align-items: center; gap: 9px; direction: ltr; padding: 5px 8px; font: 600 13px var(--ui); color: var(--text); }
+.ph-path .fi { color: var(--muted); }
+#ph-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-row #close-project { margin-left: auto; }
+.ph-link { display: flex; align-items: center; gap: 9px; width: 100%; margin: 0; padding: 5px 8px; text-align: left; font-size: 13px; color: var(--muted); }
+.ph-link:hover { color: var(--text); background: var(--hover); }
+#tree { padding: 8px 6px 12px; }
+.row { gap: 7px; height: 28px; }
+.row .chev { width: 14px; display: grid; place-items: center; }
+.row .chev .fi { width: 12px; height: 12px; stroke-width: 2; transition: transform 0.1s; }
+.row.open > .chev { transform: none; }
+.row.open > .chev .fi { transform: rotate(90deg); }
+.ficon { flex: none; display: grid; place-items: center; width: 16px; height: 16px; margin: 0; border-radius: 0; background: none; color: var(--muted); }
+.row.active .ficon { color: var(--accent); }
+.row.dir .fi-open, .row.dir.open .fi-closed { display: none; }
+.row.dir.open .fi-open { display: block; }

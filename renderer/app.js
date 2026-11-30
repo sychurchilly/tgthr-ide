@@ -1,5 +1,5 @@
 'use strict';
-/* global require, monaco */
+/* global require, monaco, iconSvg */
 
 const $ = (id) => document.getElementById(id);
 const api = window.spark;
@@ -590,7 +590,9 @@ async function loadDir(container, rel, depth) {
     row.dataset.path = e.path;
     row.title = `${e.path}\nRight-click for more`;
     row.oncontextmenu = (ev) => showTreeMenu(ev, e);
-    row.append(el('span', 'chev', e.dir ? '▶' : ''), el('span', 'label', e.name));
+    const chev = el('span', 'chev');
+    if (e.dir) chev.innerHTML = iconSvg('chevron');
+    row.append(chev, el('span', 'label', e.name));
     decorateRow(row, e);
     container.append(row);
     if (!e.dir) { row.onclick = () => openFile(e.path); continue; }
@@ -620,10 +622,12 @@ async function applyState(state) {
   $('close-project').hidden = !hasFolder || atHome; // Spark's own folder is not a project to close
   const where = $('reveal-folder');
   where.hidden = !hasFolder;
-  where.textContent = hasFolder ? `\u200e${state.root}` : ''; // the mark keeps a path that is cut short reading left to right
+  // Shown as "parent / name": enough to tell projects apart without the whole path.
+  const parts = hasFolder ? String(state.root).split(/[\\/]+/).filter(Boolean) : [];
+  $('ph-where').textContent = parts.length > 1 ? `${parts[parts.length - 2]} / ${parts[parts.length - 1]}` : parts[0] || '';
   where.title = hasFolder ? `${state.root}\nClick to open this folder` : '';
   $('new-file').hidden = !hasFolder;
-  $('open-folder').hidden = hasFolder && !atHome; // offered while no project is open
+  $('open-folder').hidden = false;
   if (typeof renderRecents === 'function') renderRecents();
   document.title = state.name ? `${state.name} — Spark` : 'Spark';
   $('welcome-text').textContent = !hasFolder ? 'Open a folder to start.' : atHome ? 'No project is open. Open a folder, or ask the assistant on the right.' : 'Pick a file on the left, or ask the assistant on the right.';

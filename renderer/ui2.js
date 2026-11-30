@@ -1,5 +1,5 @@
 'use strict';
-/* global cleanModelName, uiConfirm, renderLocalSettings, renderCloudSettings, showWizard, monaco, $, api, el, editor, term, aterm, tabs, activePath, review, hasFolder, pendingChanges, notice, cleanError,
+/* global cleanModelName, uiConfirm, iconSvg, fileKind, renderLocalSettings, renderCloudSettings, showWizard, monaco, $, api, el, editor, term, aterm, tabs, activePath, review, hasFolder, pendingChanges, notice, cleanError,
    openFile, closeTab, saveTab, isDirty, activate, refreshTree, renderTabs, showMenu, projectFiles, filesChanged,
    keepChange, undoChange, fitTerminal, atermFit, updateSaveUi, toggleHistory, saveUi, syncModeUi, openFolder, showCenter */
 
@@ -463,11 +463,10 @@ function markRow(row) {
 
 // Called for every row as the tree is drawn.
 function decorateRow(row, entry) {
-  if (!entry.dir) {
-    const ext = entry.name.includes('.') ? entry.name.split('.').pop().toLowerCase() : '';
-    const icon = el('span', `ficon k-${EXT_KIND[ext] || 'file'}`);
-    row.querySelector('.label').before(icon);
-  }
+  // A small line icon for the kind of file; folders show closed or open.
+  const icon = el('span', 'ficon');
+  icon.innerHTML = entry.dir ? iconSvg('folder', 'fi-closed') + iconSvg('folderOpen', 'fi-open') : iconSvg(fileKind(entry.name));
+  row.querySelector('.label').before(icon);
   markRow(row);
 }
 function remarkTree() { for (const row of document.querySelectorAll('#tree .row')) markRow(row); }
