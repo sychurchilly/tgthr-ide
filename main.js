@@ -429,7 +429,7 @@ function requestBriefReview(text) {
 }
 
 // Every improved prompt is appended to a local file, with whether the user edited it and what the coder
-// then changed. This is the raw material for testing or fine-tuning the orchestrator later.
+// then changed. This is the raw material for testing or fine-tuning the classifier later.
 function logBrief(record) {
   try {
     const file = userDir('training', 'briefs.jsonl');

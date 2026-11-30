@@ -245,9 +245,9 @@ async function openSettings(page) {
     }
   } else if (settingsPage === 'assistant') {
     section('For this project');
-    body.append(field('Orchestrator', 'Rewrites your message into a clearer prompt before the coder sees it. Local models only.', mirrorBox('use-orch')));
+    body.append(field('Classifier', 'Rewrites your message into a clearer prompt before the coder sees it. Local models only.', mirrorBox('use-orch')));
     body.append(field('Review prompts', 'Show each improved prompt for editing before it is sent.', mirrorBox('use-review')));
-    body.append(field('Think', 'Let the orchestrator reason first. Slower.', mirrorBox('think')));
+    body.append(field('Think', 'Let the classifier reason first. Slower.', mirrorBox('think')));
   } else if (settingsPage === 'local') {
     renderLocalSettings(body);
   } else if (settingsPage === 'cloud') {
@@ -261,7 +261,7 @@ async function openSettings(page) {
     section('Data');
     const logBtn = el('button', 'ghost', 'Show file');
     logBtn.onclick = async () => { const p = await api.trainingReveal(); if (!p) notice('No prompts have been logged yet.'); };
-    body.append(field('Prompt log', 'Every improved prompt is saved on this computer for testing or fine-tuning the orchestrator.', logBtn));
+    body.append(field('Prompt log', 'Every improved prompt is saved on this computer for testing or fine-tuning the classifier.', logBtn));
     section('Setup');
     const again = el('button', 'ghost', 'Run setup again');
     again.onclick = () => { closeSettings(); showWizard(); };

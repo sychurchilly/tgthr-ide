@@ -1,5 +1,5 @@
 // Two-model agent.
-//   Orchestrator (small, fast): talks to the user, gathers context, writes a brief.
+//   Classifier (small, fast): talks to the user, gathers context, writes a brief.
 //   Coder (larger, slower):     receives only the brief + named files, proposes edits.
 // Coder edits are staged in memory and only reach disk when the user accepts them.
 const { exec, spawn } = require('child_process');
@@ -14,7 +14,7 @@ const ENDPOINTS = {
   autocomplete: process.env.SPARK_AUTOCOMPLETE_URL || 'http://127.0.0.1:8082',
 };
 
-let ORCH_CONTEXT_TOKENS = 32768;  // the orchestrator server's context size
+let ORCH_CONTEXT_TOKENS = 32768;  // the classifier server's context size
 const AUTO_COMPACT_AT = 0.6;         // summarise the conversation when it passes this share of the context
 const ORCH_MAX_STEPS = 24;
 const DIRECT_MAX_STEPS = 40;       // coder-only mode: steps allowed for one request
@@ -200,7 +200,7 @@ const orchSystem = (ws, rules = '', map = '') => `${ORCH_BASE(ws)}${ENV_BLOCK}${
 
 CODER_TOOLS.push(fn('run_command', 'Run a short shell command in the project root to check your work (tests, build, lint, type-check). The user may be asked to approve it. Do not start servers or anything that keeps running.', { command: str('The command to run') }, ['command']));
 
-const ORCH_BASE = () => `You are the orchestrator inside Spark, a local code editor. You work inside one project folder, the workspace root. Every path is relative to that folder: write "src/app.js" or "main.py", and never start a path with the project folder's own name.
+const ORCH_BASE = () => `You are the classifier inside Spark, a local code editor. You work inside one project folder, the workspace root. Every path is relative to that folder: write "src/app.js" or "main.py", and never start a path with the project folder's own name.
 
 Your job is to understand the request, gather only the context that matters, and direct a separate coder model.
 - For questions about the code, use list_dir, search and read_file, then answer directly and briefly.
@@ -568,9 +568,9 @@ class Agent {
 
     try {
       if (!direct) {
-        // Orchestrator mode: first turn the user's message into a brief, then the coder carries it out.
+        // Classifier mode: first turn the user's message into a brief, then the coder carries it out.
         const logId = `b${Date.now()}`;
-        this.emit({ type: 'phase', text: 'Orchestrator is improving your prompt…' });
+        this.emit({ type: 'phase', text: 'Classifier is improving your prompt…' });
         const improved = await this.improvePrompt({ text, activeFile, selection, attachments, map, think }, signal);
         this.emit({ type: 'message_end', agent: 'orchestrator' });
         if (improved.question) {
@@ -694,7 +694,7 @@ class Agent {
 
   // ----- orchestrator: improve the user's prompt into a brief for the coder -----
 
-  // One call to the orchestrator model, no tools. Returns either { question } or { text, raw, added }.
+  // One call to the classifier model, no tools. Returns either { question } or { text, raw, added }.
   async improvePrompt({ text, activeFile, selection, attachments, map, think }, signal) {
     const input = buildInput({ text, turns: this.turns, map, rules: this.rules, activeFile, selection, attachments });
     const ask = async (extra) => {
@@ -741,7 +741,7 @@ class Agent {
     }
   }
 
-  // ----- context: how full the orchestrator's memory is, and compacting it -----
+  // ----- context: how full the classifier's memory is, and compacting it -----
 
   // Rough size of the conversation in tokens, used until the server reports a real figure.
   estimateTokens() {
@@ -783,7 +783,7 @@ class Agent {
     return true;
   }
 
-  // Keep the orchestrator inside its context window by blanking the oldest tool output first.
+  // Keep the classifier inside its context window by blanking the oldest tool output first.
   trimHistory() {
     const size = () => this.messages.reduce((n, m) => n + (m.content || '').length + JSON.stringify(m.tool_calls || '').length, 0);
     for (let i = 1; i < this.messages.length - 2 && size() > this.historyChars(); i++) {

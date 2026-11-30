@@ -807,3 +807,10 @@ body.setup-window .plist .pcard:first-child { padding-top: 2px; }
 .act-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
 #activity-toggle { flex: none; font-size: 12px; padding: 0 6px; margin-right: -6px; }
 #activity-note { margin: 4px 0 2px 17px; color: var(--muted); font-size: 12.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* the model in use: click to switch */
+#model-chip { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 6px; margin-left: -6px; color: var(--text); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+#model-chip::after { content: ""; flex: none; width: 5px; height: 5px; margin: -3px 0 0 2px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); }
+#model-chip.cloud { color: var(--amber); }
+#model-chip.warn { color: var(--red); }
+.composer-row.options { flex-wrap: wrap; row-gap: 6px; }

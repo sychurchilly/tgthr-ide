@@ -1,4 +1,4 @@
-// The local model sets. Each pairs the orchestrator (which rewrites the user's message into a clear
+// The local model sets. Each pairs the classifier (which rewrites the user's message into a clear
 // prompt) with a coder model, plus a small model for autocomplete. A set is only offered on a
 // machine with enough GPU memory to run it; every other machine uses cloud models (providers.js).
 //
@@ -13,10 +13,10 @@ const LOCAL_CONTEXT_TOKENS = 32768; // the coder's context in both sets
 const COMMON = ['-ngl', '999', '--jinja'];
 const QUANT_CACHE = ['-fa', 'on', '--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0'];
 
-// The orchestrator only ever rewrites one prompt at a time, so it gets a small context: that frees
+// The classifier only ever rewrites one prompt at a time, so it gets a small context: that frees
 // several GB of GPU memory for the coder.
 const ORCHESTRATOR = {
-  key: 'orchestrator', label: 'Orchestrator', port: 8080,
+  key: 'orchestrator', label: 'Classifier', port: 8080,
   file: 'Qwen3-8B-Q5_K_M.gguf',
   url: 'https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q5_K_M.gguf',
   bytes: 5851112224,
@@ -49,7 +49,7 @@ const LOCAL_SETS = {
     name: 'Swift',
     needsGB: 28,
     coderName: 'Devstral Small 2 (24B)',
-    summary: 'Orchestrator + Devstral. Quicker per task.',
+    summary: 'Classifier + Devstral. Quicker per task.',
     short: 'Runs locally. Faster and lighter.',
     models: [ORCHESTRATOR, DEVSTRAL, AUTOCOMPLETE],
   },
@@ -58,7 +58,7 @@ const LOCAL_SETS = {
     needsGB: 32,
     coderName: 'Inkling 2 Mini (26B)',
     short: 'Runs locally. Most accurate; slower, and uses most of a 32 GB GPU.',
-    summary: 'Orchestrator + Inkling 2 Mini. Checks its own work and wrote more correct code in testing, but takes longer per task and uses nearly all of a 32 GB GPU.',
+    summary: 'Classifier + Inkling 2 Mini. Checks its own work and wrote more correct code in testing, but takes longer per task and uses nearly all of a 32 GB GPU.',
     models: [ORCHESTRATOR, INKLING, AUTOCOMPLETE],
   },
 };

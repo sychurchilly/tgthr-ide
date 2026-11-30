@@ -668,7 +668,7 @@ function clearChat() {
   m.textContent = '';
   const empty = el('div'); empty.id = 'chat-empty';
   empty.append(el('p', null, 'Ask about your code or describe a change.'),
-    el('p', 'muted', 'The orchestrator turns your message into a clear prompt, and the coder carries it out. You watch the edits being written into your project, and can undo any of them.'));
+    el('p', 'muted', 'The classifier turns your message into a clear prompt, and the coder carries it out. You watch the edits being written into your project, and can undo any of them.'));
   m.append(empty);
 }
 
@@ -750,7 +750,7 @@ function handleEvent(e) {
       const state = el('span', 'state', 'working…');
       head.append(el('i', 'ico'), el('span', null, 'Coder'), state);
       const details = el('details');
-      details.append(el('summary', null, `Brief from the orchestrator${e.files.length ? ` · ${e.files.length} file${e.files.length > 1 ? 's' : ''}` : ''}`));
+      details.append(el('summary', null, `Brief from the classifier${e.files.length ? ` · ${e.files.length} file${e.files.length > 1 ? 's' : ''}` : ''}`));
       details.append(el('div', 'brief', `${e.task}${e.files.length ? `\n\nFiles: ${e.files.join(', ')}` : ''}`));
       const body = el('div', 'coder-body');
       root.append(head, details, body);

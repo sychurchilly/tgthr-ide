@@ -1,5 +1,5 @@
 'use strict';
-/* global $, api, el, notice, cleanError, hasFolder, saveUi, updateMeter, openSettings, closeSettings, field, mirrorOf */
+/* global showMenu, $, api, el, notice, cleanError, hasFolder, saveUi, updateMeter, openSettings, closeSettings, field, mirrorOf */
 
 // Cloud models: connecting providers, choosing between local and cloud, the first-run setup,
 // the always-visible cloud marker, and exact usage figures.
@@ -22,14 +22,15 @@ async function refreshCloudInfo() {
 function syncMode() {
   if (!cloudInfo || !$('mode')) return; // the setup window has no chat panel
   const sel = $('mode');
-  sel.hidden = !cloudInfo.localReady; // a choice only exists where local models are set up
+  sel.hidden = true; // kept for saved state; the model button below is what people use
   sel.value = effectiveMode();
   const cloud = effectiveMode() === 'cloud';
   document.body.classList.toggle('mode-cloud', cloud);
   const badge = $('cloud-badge');
   const p = activeProvider();
   const ready = !!(p && p.model);
-  badge.hidden = !cloud;
+  badge.hidden = true;
+  drawModelChip(cloud, p, ready);
   badge.textContent = ready ? `Cloud · ${p.name} · ${p.model}` : 'Cloud · not connected (click to set up)';
   badge.classList.toggle('warn', !ready);
   badge.title = ready
@@ -39,9 +40,65 @@ function syncMode() {
   if (empty) {
     empty.textContent = cloud
       ? 'A cloud model reads your message and does the work. You watch the edits being written into your project, and can undo any of them.'
-      : 'The orchestrator turns your message into a clear prompt, and the coder carries it out. You watch the edits being written into your project, and can undo any of them.';
+      : 'The classifier turns your message into a clear prompt, and the coder carries it out. You watch the edits being written into your project, and can undo any of them.';
   }
   if (!cloud) $('spend').hidden = true;
+}
+
+// The model in use, shown in the message box. Click it to switch between the local sets and
+// any connected cloud model.
+function drawModelChip(cloud, p, ready) {
+  const chip = $('model-chip');
+  chip.hidden = false;
+  const set = cloudInfo.localSets.find((s) => s.id === cloudInfo.localSet);
+  chip.textContent = cloud ? (ready ? `Cloud · ${p.name} · ${p.model}` : 'No model connected') : (set ? `${set.name} · ${set.coderName}` : 'Local models');
+  chip.classList.toggle('cloud', cloud && ready);
+  chip.classList.toggle('warn', cloud && !ready);
+  chip.title = cloud
+    ? (ready ? `Your messages, and the parts of your code the assistant reads, are sent to ${p.name}. Click to switch model.` : 'No model is connected. Click to choose one.')
+    : 'Runs on this computer; nothing is sent anywhere. Click to switch model.';
+}
+
+async function useLocalSet(s) {
+  try {
+    if (!cloudInfo.settings.localModels || cloudInfo.localSet !== s.id) {
+      cloudInfo = await api.settingsSet({ localModels: true, localSet: s.id });
+      notice(s.installed
+        ? `Switching to ${s.name}. The models take a moment to load; the dots in the bottom bar turn green when they are ready.`
+        : `Switched to ${s.name}. It is not downloaded yet: use the Download button at the top of the Assistant panel (${gbOf(s.downloadBytes)}).`);
+    }
+    chatMode = 'local';
+    syncMode();
+    saveUi();
+  } catch (e) { notice(cleanError(e), 'error'); }
+}
+
+async function useCloudProvider(p) {
+  try {
+    if (!p.active) cloudInfo = await api.settingsSet({ provider: p.id });
+    chatMode = 'cloud';
+    syncMode();
+    saveUi();
+  } catch (e) { notice(cleanError(e), 'error'); }
+}
+
+function openModelMenu(ev) {
+  if (!cloudInfo) return;
+  const cloudNow = effectiveMode() === 'cloud';
+  const mark = (on) => (on ? '●  ' : '○  ');
+  const items = [];
+  for (const s of [...cloudInfo.localSets].reverse()) {
+    if (!s.fits) continue;
+    items.push({ label: `${mark(!cloudNow && cloudInfo.localSet === s.id)}${s.name} · ${s.coderName}${s.installed ? '' : `  (${gbOf(s.downloadBytes)} download)`}`, run: () => useLocalSet(s) });
+  }
+  const connected = cloudInfo.providers.filter((p) => p.model && (p.hasKey || p.keyOptional));
+  if (items.length && connected.length) items.push('-');
+  for (const p of connected) items.push({ label: `${mark(cloudNow && p.active)}Cloud · ${p.name} · ${p.model}`, run: () => useCloudProvider(p) });
+  if (items.length) items.push('-');
+  items.push({ label: connected.length ? 'Manage models…' : 'Connect a cloud model…', run: () => openSettings(connected.length && cloudInfo.canRunLocal ? 'local' : 'cloud') });
+  // Open just above the button.
+  const r = $('model-chip').getBoundingClientRect();
+  showMenu({ preventDefault() { ev.preventDefault(); ev.stopPropagation(); }, clientX: r.left, clientY: r.top - 8 - 30 * items.length }, items);
 }
 
 // Asked once before the first cloud request, and whenever nothing is connected.
@@ -262,7 +319,7 @@ function renderLocalSettings(box) {
       const hd = el('div', 'woption-head');
       hd.append(el('span', 'woption-title', s.name));
       text.append(hd, el('div', 'woption-desc', s.short || s.summary));
-      text.append(el('div', 'woption-detail', `Orchestrator + ${s.coderName} · ${!s.fits ? `needs ${s.needsGB} GB of GPU memory` : s.installed ? 'downloaded' : `${gbOf(s.downloadBytes)} download`}`));
+      text.append(el('div', 'woption-detail', `Classifier + ${s.coderName} · ${!s.fits ? `needs ${s.needsGB} GB of GPU memory` : s.installed ? 'downloaded' : `${gbOf(s.downloadBytes)} download`}`));
       row.append(el('i', 'wradio'), text);
       row.onclick = async () => { if (pick.value === s.id) return; pick.value = s.id; await pick.onchange(); openSettings('local'); };
       opts.append(row);
@@ -377,7 +434,7 @@ function showWizard(step = 'check') {
     // Most capable first.
     for (const s of [...cloudInfo.localSets].reverse()) {
       const state = !s.fits ? `needs ${s.needsGB} GB of GPU memory` : s.installed ? 'already downloaded' : `${gbOf(s.downloadBytes)} download`;
-      option({ id: s.id, title: s.name, desc: s.short || s.summary, detail: `Orchestrator + ${s.coderName} · ${state}`, disabled: !s.fits });
+      option({ id: s.id, title: s.name, desc: s.short || s.summary, detail: `Classifier + ${s.coderName} · ${state}`, disabled: !s.fits });
     }
     option({ id: 'cloud', title: 'Cloud', desc: 'Anthropic, OpenAI, Google, OpenRouter or your own server. Your messages and code go to that provider, and they bill you.' });
     for (const r of rows) r.row.classList.toggle('on', r.id === picked);
@@ -457,6 +514,7 @@ async function initCloud() {
 
   $('mode').onchange = () => { chatMode = $('mode').value === 'cloud' ? 'cloud' : 'local'; syncMode(); saveUi(); };
   $('cloud-badge').onclick = () => openSettings('cloud');
+  $('model-chip').onclick = openModelMenu;
   syncMode();
 
   // The context meter also carries this chat's usage totals.

@@ -127,7 +127,7 @@
       <div id="messages">
         <div id="chat-empty">
           <p>Ask about your code or describe a change.</p>
-          <p class="muted">The orchestrator turns your message into a clear prompt, and the coder carries it out. You watch the edits being written into your project, and can undo any of them.</p>
+          <p class="muted">The classifier turns your message into a clear prompt, and the coder carries it out. You watch the edits being written into your project, and can undo any of them.</p>
         </div>
       </div>
       <div id="activity" hidden>
@@ -148,14 +148,15 @@
         <div id="mention" hidden></div>
         <textarea id="input" rows="1" placeholder="Ask or describe a change…"></textarea>
         <div class="composer-row options">
+          <button id="model-chip" class="ghost" hidden></button>
           <select id="mode" title="Which models answer in this project" hidden>
             <option value="local">Local models</option>
             <option value="cloud">Cloud model</option>
           </select>
           <button id="cloud-badge" class="ghost" hidden></button>
-          <label class="toggle" title="On: the orchestrator model rewrites your message into a clearer, more complete prompt, and the coder carries that out. Off: your message goes to the coder exactly as you typed it."><input type="checkbox" id="use-orch"> Orchestrator</label>
+          <label class="toggle" title="On: the classifier model rewrites your message into a clearer, more complete prompt, and the coder carries that out. Off: your message goes to the coder exactly as you typed it."><input type="checkbox" id="use-orch"> Classifier</label>
           <label class="toggle" title="Show the improved prompt and let you edit it before it goes to the coder"><input type="checkbox" id="use-review"> Review</label>
-          <label class="toggle" title="Let the orchestrator reason before it writes the prompt. Slower, sometimes better."><input type="checkbox" id="think"> Think</label>
+          <label class="toggle" title="Let the classifier reason before it writes the prompt. Slower, sometimes better."><input type="checkbox" id="think"> Think</label>
           <span class="spacer"></span>
           <button id="stop" class="ghost" hidden>Stop</button>
           <button id="send" class="primary icon" title="Send (Enter)" aria-label="Send"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
@@ -184,7 +185,7 @@
   <div id="models-pop" hidden></div>
 
   <footer id="statusbar">
-    <span class="model"><i id="dot-orchestrator" class="dot"></i>Orchestrator</span>
+    <span class="model"><i id="dot-orchestrator" class="dot"></i>Classifier</span>
     <span class="model"><i id="dot-coder" class="dot"></i>Coder</span>
     <button id="ac-toggle" class="model status-btn"><i id="dot-autocomplete" class="dot"></i><span id="ac-label">Autocomplete</span></button>
     <button id="update-btn" class="status-btn" hidden></button>

@@ -21,7 +21,7 @@ function chatToMarkdown({ root, chat, agentState }) {
       turn++;
       out.push('', `### ${turn}. You`, '', t.text, '');
     } else if (t.type === 'token') {
-      out.push(`**${t.agent === 'coder' ? 'Coder' : 'Orchestrator'}:** ${t.text.trim()}`, '');
+      out.push(`**${t.agent === 'coder' ? 'Coder' : 'Classifier'}:** ${t.text.trim()}`, '');
     } else if (t.type === 'tool') {
       if (t.phase !== 'end') continue;
       const target = t.args.path ?? t.args.query ?? t.args.command ?? '';

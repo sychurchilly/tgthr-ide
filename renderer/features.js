@@ -906,9 +906,9 @@ function activityBusy(b) {
 const ACT_VERB = { list_dir: 'Looking in', read_file: 'Reading', search: 'Searching for', edit_file: 'Editing', write_file: 'Writing', run_command: 'Running' };
 
 function activityEvent(e) {
-  if (e.type === 'token') setActivity(e.agent === 'coder' ? 'Coder is working…' : e.kind === 'reasoning' ? 'Orchestrator is thinking…' : 'Orchestrator is replying…');
+  if (e.type === 'token') setActivity(e.agent === 'coder' ? 'Coder is working…' : e.kind === 'reasoning' ? 'Classifier is thinking…' : 'Classifier is replying…');
   else if (e.type === 'coder_start') setActivity('Coder is starting…');
-  else if (e.type === 'coder_end') setActivity('Orchestrator is wrapping up…');
+  else if (e.type === 'coder_end') setActivity('Classifier is wrapping up…');
   else if (e.type === 'tool_stream') { const p = [...live.values()].pop()?.path; setActivity(p ? `Coder is writing ${p}` : 'Coder is writing…'); }
   else if (e.type === 'tool' && e.phase === 'start') setActivity(`${ACT_VERB[e.name] || e.name} ${e.args.path ?? e.args.query ?? e.args.command ?? ''}`.trim());
   else if (e.type === 'cmd' && e.phase === 'start') setActivity(`Running ${e.command}`);
@@ -956,7 +956,7 @@ function showSensors(s) {
   box.title = `Hottest sensor: ${t}°C${s.gpuTemp !== null ? `\nGPU (NVIDIA driver): ${Math.round(s.gpuTemp)}°C` : ''}${zones ? `\n\nWindows thermal zones\n${zones}` : ''}\n\nTurns amber at ${tempWarm()}°C and red at ${tempHot()}°C (change in Settings).`;
 }
 
-// Think only applies to the orchestrator model.
+// Think only applies to the classifier model.
 function syncModeUi() {
   const orch = $('use-orch').checked;
   for (const id of ['think', 'use-review']) {
