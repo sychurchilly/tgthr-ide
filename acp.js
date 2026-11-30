@@ -9,9 +9,17 @@ const { spawn, execFileSync } = require('child_process');
 const fsp = require('fs/promises');
 const path = require('path');
 
+// Where Spark keeps the agents it installs, and what it runs them with. Spark's own program can act
+// as the JavaScript runtime, so nothing else (Node.js, npm) has to be on the computer.
+const home = { dir: '', runtime: process.execPath, npmCli: '' };
+function configure({ agentsDir, runtime, npmCli }) { home.dir = agentsDir; if (runtime) home.runtime = runtime; home.npmCli = npmCli || ''; }
+
+// Each agent: the official package Spark installs, the program inside it that speaks the protocol,
+// and roughly how much it downloads.
 const AGENTS = {
   claude: {
     name: 'Claude Code', maker: 'Anthropic',
+    packages: ['@agentclientprotocol/claude-agent-acp'], entry: ['@agentclientprotocol/claude-agent-acp', 'claude-agent-acp'], args: [], approxMB: 440, cli: 'claude',
     needs: ['claude', 'npx'],
     command: (found) => ({ cmd: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'], env: { CLAUDE_CODE_EXECUTABLE: found.claude } }),
     install: 'npm install -g @anthropic-ai/claude-code',
@@ -22,16 +30,18 @@ const AGENTS = {
   },
   codex: {
     name: 'Codex', maker: 'OpenAI',
+    packages: ['@agentclientprotocol/codex-acp'], entry: ['@agentclientprotocol/codex-acp', 'codex-acp'], args: [], approxMB: 470, cli: 'codex',
     needs: ['npx'],
     command: () => ({ cmd: 'npx', args: ['-y', '@agentclientprotocol/codex-acp'] }),
     install: '',
     installUrl: 'https://nodejs.org',
-    login: 'npx -y @openai/codex login',
+    login: 'codex login',
     loginHint: 'Run "npx -y @openai/codex login" in the terminal and sign in with ChatGPT, then send your message again.',
     sendsTo: 'OpenAI',
   },
   gemini: {
     name: 'Gemini CLI', maker: 'Google',
+    packages: ['@google/gemini-cli'], entry: ['@google/gemini-cli', 'gemini'], args: ['--acp'], approxMB: 130, cli: 'gemini',
     needs: ['gemini'],
     command: () => ({ cmd: 'gemini', args: ['--acp'] }),
     install: 'npm install -g @google/gemini-cli',
@@ -41,6 +51,7 @@ const AGENTS = {
   },
   kimi: {
     name: 'Kimi Code', maker: 'Moonshot AI',
+    packages: ['@moonshot-ai/kimi-code'], entry: ['@moonshot-ai/kimi-code', 'kimi'], args: ['acp'], approxMB: 60, cli: 'kimi',
     needs: ['kimi'],
     command: () => ({ cmd: 'kimi', args: ['acp'] }),
     install: '',
@@ -51,6 +62,7 @@ const AGENTS = {
   },
   qwen: {
     name: 'Qwen Code', maker: 'Alibaba',
+    packages: ['@qwen-code/qwen-code'], entry: ['@qwen-code/qwen-code', 'qwen'], args: ['--acp'], approxMB: 200, cli: 'qwen',
     needs: ['qwen'],
     command: () => ({ cmd: 'qwen', args: ['--acp'] }),
     install: 'npm install -g @qwen-code/qwen-code',
@@ -76,10 +88,39 @@ function which(program) {
   return p;
 }
 
+// ----- the copy Spark installed -----
+const agentDir = (id) => path.join(home.dir, id);
+// The script inside an installed package that a given command name starts, or '' if it is not there.
+function binOf(dir, pkg, bin) {
+  try {
+    const base = path.join(dir, 'node_modules', ...pkg.split('/'));
+    const j = JSON.parse(require('fs').readFileSync(path.join(base, 'package.json'), 'utf8'));
+    const rel = typeof j.bin === 'string' ? j.bin : (j.bin || {})[bin];
+    const abs = rel ? path.join(base, rel) : '';
+    return abs && require('fs').existsSync(abs) ? abs : '';
+  } catch { return ''; }
+}
+const localEntry = (id) => (home.dir && AGENTS[id] ? binOf(agentDir(id), AGENTS[id].entry[0], AGENTS[id].entry[1]) : '');
+
+// How to start an agent: Spark's own copy if it has one, otherwise one already on the computer.
+function resolveAgent(id) {
+  const spec = AGENTS[id];
+  const script = localEntry(id);
+  if (script) return { cmd: home.runtime, args: [script, ...spec.args], env: { ELECTRON_RUN_AS_NODE: '1' }, shell: false };
+  const paths = {};
+  for (const n of spec.needs) {
+    paths[n] = which(n);
+    if (!paths[n]) return null;
+  }
+  const c = spec.command(paths);
+  return { cmd: c.cmd, args: c.args, env: c.env || {}, shell: process.platform === 'win32' };
+}
+
 function listAgents() {
   return Object.entries(AGENTS).map(([id, a]) => {
-    const missing = a.needs.filter((n) => !which(n));
-    return { id, name: a.name, maker: a.maker, installed: missing.length === 0, missing, install: a.install, installUrl: a.installUrl || '', login: a.login, sendsTo: a.sendsTo };
+    const mine = !!localEntry(id);
+    const missing = mine ? [] : a.needs.filter((n) => !which(n));
+    return { id, name: a.name, maker: a.maker, installed: missing.length === 0, missing, bySpark: mine, approxMB: a.approxMB, canInstall: !!home.npmCli, install: a.install, installUrl: a.installUrl || '', login: a.login, sendsTo: a.sendsTo };
   });
 }
 
@@ -139,16 +180,12 @@ class AcpAgent {
   }
 
   start() {
-    const paths = {};
-    for (const n of this.spec.needs) {
-      paths[n] = which(n);
-      if (!paths[n]) throw new Error(`${this.spec.name} needs "${n}", which was not found on this computer.`);
-    }
-    const c = this.spec.command(paths);
+    const c = resolveAgent(this.id);
+    if (!c) throw new Error(`${this.spec.name} is not installed. Open Settings > Accounts and choose Install.`);
     this.child = spawn(c.cmd, c.args, {
       cwd: this.root,
       env: { ...process.env, ...(c.env || {}) },
-      shell: process.platform === 'win32', // npm tools are .cmd files on Windows
+      shell: c.shell, // tools found on the computer are .cmd files on Windows; Spark's own copies are started directly
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -397,6 +434,92 @@ class AcpAgent {
   }
 }
 
+// ----- installing -----
+function folderBytes(dir) {
+  let n = 0;
+  const stack = [dir];
+  const fsx = require('fs');
+  while (stack.length) {
+    const d = stack.pop();
+    let items;
+    try { items = fsx.readdirSync(d, { withFileTypes: true }); } catch { continue; }
+    for (const it of items) {
+      const p = path.join(d, it.name);
+      if (it.isDirectory()) stack.push(p);
+      else { try { n += fsx.statSync(p).size; } catch { /* vanished */ } }
+    }
+  }
+  return n;
+}
+
+// Small launchers so each agent's own command (for example "claude auth login") works by name in
+// Spark's terminal, which has this folder on its path.
+function writeLaunchers() {
+  const fsx = require('fs');
+  const bin = path.join(home.dir, 'bin');
+  fsx.mkdirSync(bin, { recursive: true });
+  const win = process.platform === 'win32';
+  const put = (name, target, viaRuntime) => {
+    if (!target) return;
+    const file = path.join(bin, win ? `${name}.cmd` : name);
+    const body = win
+      ? (viaRuntime ? `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${home.runtime}" "${target}" %*\r\n` : `@echo off\r\n"${target}" %*\r\n`)
+      : (viaRuntime ? `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec "${home.runtime}" "${target}" "$@"\n` : `#!/bin/sh\nexec "${target}" "$@"\n`);
+    fsx.writeFileSync(file, body);
+    if (!win) fsx.chmodSync(file, 0o755);
+  };
+  // Claude Code is a program of its own inside the package Anthropic publishes.
+  try {
+    const scope = path.join(agentDir('claude'), 'node_modules', '@anthropic-ai');
+    const pkg = fsx.readdirSync(scope).find((d) => /^claude-agent-sdk-/.test(d));
+    const exe = pkg ? path.join(scope, pkg, win ? 'claude.exe' : 'claude') : '';
+    if (exe && fsx.existsSync(exe)) put('claude', exe, false);
+  } catch { /* not installed */ }
+  put('codex', binOf(agentDir('codex'), '@openai/codex', 'codex'), true);
+  put('gemini', localEntry('gemini'), true);
+  put('kimi', localEntry('kimi'), true);
+  put('qwen', localEntry('qwen'), true);
+  return bin;
+}
+const launcherDir = () => path.join(home.dir, 'bin');
+
+const installing = new Map(); // id -> promise
+// Fetch an agent's official package into Spark's own folder. onProgress(bytesSoFar) while it downloads.
+function installAgent(id, onProgress = () => {}) {
+  const spec = AGENTS[id];
+  if (!spec) return Promise.reject(new Error('Unknown agent.'));
+  if (!home.npmCli) return Promise.reject(new Error('This build cannot install agents.'));
+  if (installing.has(id)) return installing.get(id);
+  const fsx = require('fs');
+  const dir = agentDir(id);
+  fsx.mkdirSync(dir, { recursive: true });
+  const job = new Promise((resolve, reject) => {
+    const child = spawn(home.runtime, [home.npmCli, 'install', '--prefix', dir, '--no-audit', '--no-fund', '--loglevel=error', ...spec.packages], {
+      cwd: dir, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', npm_config_update_notifier: 'false' },
+    });
+    let err = '';
+    child.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
+    const timer = setInterval(() => onProgress(folderBytes(dir)), 1200);
+    const end = (fn) => (v) => { clearInterval(timer); installing.delete(id); fn(v); };
+    child.once('error', end((e) => reject(new Error(`Could not start the installer: ${e.message}`))));
+    child.once('exit', end((code) => {
+      if (code === 0 && localEntry(id)) { try { writeLaunchers(); } catch { /* the agent still works without them */ } resolve({ id, bytes: folderBytes(dir) }); }
+      else reject(new Error(`Installing ${spec.name} did not finish${err.trim() ? `: ${err.trim().split(/\r?\n/).slice(-2).join(' ')}` : '. Check the internet connection and try again.'}`));
+    }));
+  });
+  installing.set(id, job);
+  return job;
+}
+
+function removeAgent(id) {
+  if (!AGENTS[id] || !home.dir) return false;
+  const a = running.get(id);
+  if (a) { a.dispose(); running.delete(id); }
+  require('fs').rmSync(agentDir(id), { recursive: true, force: true });
+  return true;
+}
+
 // ----- accounts: is the agent signed in, and starting its own sign-in -----
 const INIT = (version) => ({ protocolVersion: 1, clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false }, clientInfo: { name: 'spark', title: 'Spark', version } });
 // A sign-in the agent can carry out itself (it opens the browser), as opposed to an API key or a terminal step.
@@ -405,8 +528,7 @@ const ownSignIn = (methods) => (methods || []).find((m) => m && m.type !== 'term
 async function accountStatus(id, cwd, version) {
   const spec = AGENTS[id];
   if (!spec) throw new Error('Unknown agent.');
-  const missing = spec.needs.filter((n) => !which(n));
-  if (missing.length) return { id, installed: false, missing };
+  if (!resolveAgent(id)) return { id, installed: false, missing: spec.needs.filter((n) => !which(n)) };
   const a = new AcpAgent(id, cwd, version);
   try {
     a.start();
@@ -454,4 +576,4 @@ function getAgent(id, root, clientVersion) {
 }
 function disposeAll() { for (const a of running.values()) a.dispose(); running.clear(); }
 
-module.exports = { AGENTS, listAgents, getAgent, disposeAll, accountStatus, signIn };
+module.exports = { AGENTS, configure, listAgents, getAgent, disposeAll, accountStatus, signIn, installAgent, removeAgent, launcherDir };

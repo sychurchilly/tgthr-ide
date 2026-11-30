@@ -65,7 +65,8 @@ function startTerm(cols, rows) {
     cols: Math.max(2, cols | 0) || 80,
     rows: Math.max(1, rows | 0) || 24,
     cwd: ws ? ws.root : app.getPath('home'),
-    env: process.env,
+    // The agents Spark installed can be run by name here (for example "claude auth login").
+    env: { ...process.env, PATH: `${acp.launcherDir()}${path.delimiter}${process.env.PATH || process.env.Path || ''}` },
   });
   term = p;
   p.onData((d) => { if (term === p) toWindow('term:data', d); });
@@ -586,6 +587,11 @@ function registerIpc() {
   // New chat: the current one is kept in the history.
   ipcMain.handle('agent:reset', () => { need(); acp.disposeAll(); startNewChat(); return true; });
   ipcMain.handle('acp:list', () => acp.listAgents());
+  ipcMain.handle('acp:install', async (_e, id) => {
+    const r = await acp.installAgent(String(id), (bytes) => toWindow('acp:progress', { id, bytes }));
+    return { ...r, agents: acp.listAgents() };
+  });
+  ipcMain.handle('acp:remove', (_e, id) => { acp.removeAgent(String(id)); return acp.listAgents(); });
   // Checks and sign-ins run in a scratch folder, never in the user's project.
   const agentScratch = () => { const d = userDir('agent-check'); fs.mkdirSync(d, { recursive: true }); return d; };
   ipcMain.handle('acp:status', (_e, id) => acp.accountStatus(String(id), agentScratch(), app.getVersion()));
@@ -777,6 +783,7 @@ function registerIpc() {
     if (typeof p.customBaseUrl === 'string') next.customBaseUrl = p.customBaseUrl.trim().slice(0, 300);
     if (typeof p.setupDone === 'boolean') next.setupDone = p.setupDone;
     if (typeof p.cloudNoticeSeen === 'boolean') next.cloudNoticeSeen = p.cloudNoticeSeen;
+    if (typeof p.showAccounts === 'boolean') next.showAccounts = p.showAccounts; // open Settings > Accounts once, after setup installed agents
     saveState({ settings: next });
     if (next.theme !== before.theme) applyTitlebar(next.theme);
     if (next.localModels !== before.localModels || next.localAutocomplete !== before.localAutocomplete || next.localSet !== before.localSet) {
@@ -989,6 +996,7 @@ if (!app.requestSingleInstanceLock()) {
     const start = process.env.SPARK_ROOT || loadState().root;
     // With no folder chosen yet, work out of Spark's own projects folder so the editor is usable straight away.
     setRoot(start && fs.existsSync(start) ? start : defaultProjectDir());
+    acp.configure({ agentsDir: userDir('agents'), runtime: process.execPath, npmCli: path.join(__dirname, 'node_modules', 'npm', 'bin', 'npm-cli.js') });
     registerIpc();
     if (getSettings().setupDone) startMain(); else createSetupWindow();
     sensors = new Sensors((snapshot) => toWindow('sensors', snapshot));
