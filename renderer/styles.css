@@ -912,3 +912,16 @@ body.theme-light .dlg-back { background: rgba(30, 40, 60, 0.3); }
 .wsection + div + .wsection { margin-top: 26px; }
 body.setup-window .acct { padding: 11px 0; }
 body.setup-window .plist .pcard:first-child { padding-top: 12px; }
+
+/* ---------- setup: plans first, API keys behind a link ---------- */
+button.outline { border: 1px solid var(--border); background: none; color: var(--text); font-weight: 600; }
+button.outline:hover { background: var(--hover); border-color: #2f3947; }
+.walt { display: flex; align-items: baseline; gap: 8px; margin-top: 20px; color: var(--muted); }
+.wlink { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 500; cursor: pointer; }
+.wlink:hover { text-decoration: underline; background: none; }
+.wside > .wlink { display: block; margin-top: 18px; }
+body.setup-window #wizard-box.wsplit:has(.acct-list) { width: min(1000px, 100%); padding: 48px 56px 36px; gap: 72px; }
+body.setup-window #wizard-box.wsplit:has(.acct-list) .wintro { width: 300px; }
+body.setup-window .acct { padding: 13px 0; }
+body.setup-window .acct:first-child { padding-top: 8px; }
+body.setup-window .acct-name { font-size: 15px; }

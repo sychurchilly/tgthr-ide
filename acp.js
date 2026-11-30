@@ -18,7 +18,7 @@ function configure({ agentsDir, runtime, npmCli }) { home.dir = agentsDir; if (r
 // and roughly how much it downloads.
 const AGENTS = {
   claude: {
-    name: 'Claude Code', maker: 'Anthropic',
+    name: 'Claude', plan: 'Claude Pro or Max', maker: 'Anthropic',
     packages: ['@agentclientprotocol/claude-agent-acp'], entry: ['@agentclientprotocol/claude-agent-acp', 'claude-agent-acp'], args: [], approxMB: 440, cli: 'claude',
     needs: ['claude', 'npx'],
     command: (found) => ({ cmd: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'], env: { CLAUDE_CODE_EXECUTABLE: found.claude } }),
@@ -29,7 +29,7 @@ const AGENTS = {
     sendsTo: 'Anthropic',
   },
   codex: {
-    name: 'Codex', maker: 'OpenAI',
+    name: 'ChatGPT / Codex', plan: 'ChatGPT Plus or Pro', maker: 'OpenAI',
     packages: ['@agentclientprotocol/codex-acp'], entry: ['@agentclientprotocol/codex-acp', 'codex-acp'], args: [], approxMB: 470, cli: 'codex',
     needs: ['npx'],
     command: () => ({ cmd: 'npx', args: ['-y', '@agentclientprotocol/codex-acp'] }),
@@ -40,7 +40,7 @@ const AGENTS = {
     sendsTo: 'OpenAI',
   },
   gemini: {
-    name: 'Gemini CLI', maker: 'Google',
+    name: 'Gemini', plan: 'Google account', maker: 'Google',
     packages: ['@google/gemini-cli'], entry: ['@google/gemini-cli', 'gemini'], args: ['--acp'], approxMB: 130, cli: 'gemini',
     needs: ['gemini'],
     command: () => ({ cmd: 'gemini', args: ['--acp'] }),
@@ -50,7 +50,7 @@ const AGENTS = {
     sendsTo: 'Google',
   },
   kimi: {
-    name: 'Kimi Code', maker: 'Moonshot AI',
+    name: 'Kimi', plan: 'Moonshot AI account', maker: 'Moonshot AI',
     packages: ['@moonshot-ai/kimi-code'], entry: ['@moonshot-ai/kimi-code', 'kimi'], args: ['acp'], approxMB: 60, cli: 'kimi',
     needs: ['kimi'],
     command: () => ({ cmd: 'kimi', args: ['acp'] }),
@@ -61,7 +61,7 @@ const AGENTS = {
     sendsTo: 'Moonshot AI',
   },
   qwen: {
-    name: 'Qwen Code', maker: 'Alibaba',
+    name: 'Qwen', plan: 'Qwen Plus or Pro', maker: 'Alibaba',
     packages: ['@qwen-code/qwen-code'], entry: ['@qwen-code/qwen-code', 'qwen'], args: ['--acp'], approxMB: 200, cli: 'qwen',
     needs: ['qwen'],
     command: () => ({ cmd: 'qwen', args: ['--acp'] }),
@@ -120,7 +120,7 @@ function listAgents() {
   return Object.entries(AGENTS).map(([id, a]) => {
     const mine = !!localEntry(id);
     const missing = mine ? [] : a.needs.filter((n) => !which(n));
-    return { id, name: a.name, maker: a.maker, installed: missing.length === 0, missing, bySpark: mine, approxMB: a.approxMB, canInstall: !!home.npmCli, install: a.install, installUrl: a.installUrl || '', login: a.login, sendsTo: a.sendsTo };
+    return { id, name: a.name, plan: a.plan, maker: a.maker, installed: missing.length === 0, missing, bySpark: mine, approxMB: a.approxMB, canInstall: !!home.npmCli, install: a.install, installUrl: a.installUrl || '', login: a.login, sendsTo: a.sendsTo };
   });
 }
 

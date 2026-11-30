@@ -148,17 +148,18 @@ function renderAccounts(box, bare = false) {
             : st.signedIn ? ['● Signed in', 'ok']
               : st.signedIn === false ? ['Not signed in', ''] : ['', ''];
       head.append(el('span', 'acct-name', a.name), el('span', `acct-state ${state[1]}`, state[0]));
-      text.append(head, el('div', 'shint', st.problem ? st.problem : a.installed ? `${a.maker} account` : `${a.maker} account · downloads about ${a.approxMB} MB the first time`));
+      const what = a.plan.includes(a.maker) ? a.plan : `${a.plan} · ${a.maker}`;
+      text.append(head, el('div', 'shint', st.problem ? st.problem : a.installed ? what : `${what} · about ${a.approxMB} MB on first use`));
       const actions = el('div', 'acct-actions');
       const btn = (label, cls, fn) => { const b = el('button', cls, label); b.onclick = () => fn().catch((e) => { accountState[a.id] = { ...(accountState[a.id] || {}), working: '', problem: cleanError(e) }; draw(); }); actions.append(b); return b; };
       if (st.installing || st.checking || st.working) {
         // what is happening shows in the status text
       } else if (a.installed && st.signedIn) {
         if (!window.SETUP_WINDOW) btn('Use', 'ghost', async () => { closeSettings(); await useAgent(a); });
-        btn('Check again', 'ghost', () => check(a, true));
+        if (!window.SETUP_WINDOW) btn('Check again', 'ghost', () => check(a, true));
       } else {
-        btn('Sign in', 'primary', () => signInTo(a));
-        if (a.installed) btn('Check again', 'ghost', () => check(a, true));
+        btn('Sign in', 'outline', () => signInTo(a));
+        if (a.installed && !window.SETUP_WINDOW) btn('Check again', 'ghost', () => check(a, true));
       }
       row.append(text, actions);
       list.append(row);
@@ -626,7 +627,7 @@ function showWizard(step = 'check') {
       const state = !s.fits ? `needs ${s.needsGB} GB of GPU memory` : s.installed ? 'already downloaded' : `${gbOf(s.downloadBytes)} download`;
       option({ id: s.id, title: s.name, desc: s.short || s.summary, detail: `${s.coderName} + Classifier · ${state}`, disabled: !s.fits });
     }
-    option({ id: 'cloud', title: 'Cloud', desc: 'Anthropic, OpenAI, Google, OpenRouter or your own server. Your messages and code go to that provider, and they bill you.' });
+    option({ id: 'cloud', title: 'Your AI accounts', desc: 'Sign in with Claude, ChatGPT, Gemini, Kimi or Qwen, or use an API key. Your messages and code go to that provider.' });
     for (const r of rows) r.row.classList.toggle('on', r.id === picked);
     side.append(options);
 
@@ -669,30 +670,45 @@ function showWizard(step = 'check') {
     box.append(progress);
     watchDownloads(progress);
     p('You can also connect a cloud provider now, to use while the download runs or for harder tasks.', 'muted');
-    button('Connect a cloud provider too', 'ghost', () => showWizard('cloud'));
+    button('Add an AI account too', 'ghost', () => showWizard('cloud'));
     button(finishLabel, 'primary', finish);
+  } else if (step === 'api') {
+    box.classList.add('wsplit');
+    const intro = el('div', 'wintro');
+    intro.append(el('div', 'wtitle', 'Use an API key'));
+    intro.append(el('p', 'muted', cloudInfo.secureStorage
+      ? 'Billed per use by the provider. Keys stay in this computer\'s secure storage and are sent only to the provider you choose.'
+      : 'Billed per use by the provider. This computer has no secure storage, so keys are kept only until you close Spark.'));
+    const side = el('div', 'wside');
+    side.append(el('div', 'wsection', 'API key'));
+    const list = el('div', 'plist');
+    side.append(list);
+    renderProviders(list);
+    const back = el('button', 'wlink', '← Sign in with a plan instead');
+    back.onclick = () => showWizard('cloud');
+    side.append(back);
+    button('Back', 'ghost', () => showWizard('cloud'));
+    actions.append(el('span', 'spacer'));
+    button(finishLabel, 'primary', finish);
+    side.append(actions);
+    box.append(intro, side);
+    $('wizard').hidden = false;
+    return;
   } else {
     box.classList.add('wsplit');
     const intro = el('div', 'wintro');
     intro.append(el('div', 'wtitle', 'Connect your AI'));
-    intro.append(el('p', 'muted', 'Sign in with a plan you already pay for, or paste an API key. You can change this any time in Settings.'));
-    const signNote = el('div', 'wfound');
-    signNote.append(el('div', 'wfound-label', 'Signing in'));
-    signNote.append(el('div', 'wfound-note', 'Sign-in happens on each maker\'s own page. Spark never sees or stores your login.'));
-    intro.append(signNote);
-    const found = el('div', 'wfound');
-    found.append(el('div', 'wfound-label', cloudInfo.secureStorage ? 'Keys stay on this computer' : 'No secure storage here'));
-    found.append(el('div', 'wfound-note', cloudInfo.secureStorage ? 'Stored in this computer\'s secure storage and sent only to the provider you choose.' : 'Keys you enter are kept only until you close Spark.'));
-    intro.append(found);
+    intro.append(el('p', 'muted', 'Sign in with a plan you already pay for. Sign-in happens on each maker\'s own page; Spark never sees your login.'));
     const side = el('div', 'wside');
     side.append(el('div', 'wsection', 'Sign in with your plan'));
     const accounts = el('div');
     side.append(accounts);
     renderAccounts(accounts, true);
-    side.append(el('div', 'wsection', 'Or use an API key'));
-    const list = el('div', 'plist');
-    side.append(list);
-    renderProviders(list);
+    const alt = el('div', 'walt');
+    const go = el('button', 'wlink', 'Use an API key instead →');
+    go.onclick = () => showWizard('api');
+    alt.append(el('span', null, 'No subscription?'), go);
+    side.append(alt);
     button('Back', 'ghost', () => showWizard('check'));
     actions.append(el('span', 'spacer'));
     button(finishLabel, 'primary', finish);
