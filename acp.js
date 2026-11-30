@@ -82,7 +82,8 @@ function binOf(dir, pkg, bin) {
     return abs && require('fs').existsSync(abs) ? abs : '';
   } catch { return ''; }
 }
-const localEntry = (id) => (home.dir && AGENTS[id] ? binOf(agentDir(id), AGENTS[id].entry[0], AGENTS[id].entry[1]) : '');
+// An agent counts as installed only once its fetch has finished: the files appear long before that.
+const localEntry = (id) => (home.dir && AGENTS[id] && !require('fs').existsSync(path.join(agentDir(id), '.installing')) ? binOf(agentDir(id), AGENTS[id].entry[0], AGENTS[id].entry[1]) : '');
 
 // How to start an agent: Spark's own copy if it has one, otherwise one already on the computer.
 function resolveAgent(id) {
@@ -114,20 +115,25 @@ const BASE_MAX_FILES = 800;
 const BASE_MAX_FILE = 256 * 1024;
 const BASE_MAX_TOTAL = 24 * 1024 * 1024;
 
+// True for a path inside a folder the record does not look into.
+const inSkippedDir = (rel) => String(rel).split('/').slice(0, -1).some((part) => SKIP_DIRS.has(part));
+
 async function takeBaseline(root) {
-  const files = new Map(); // rel -> { mtime, size, text } (text is null when not kept)
+  const files = new Map(); // rel -> { mtime, size, text } (text is null when the contents were not kept)
+  files.complete = true;   // false once the limit is reached: beyond it, nothing is known about a file
   let total = 0;
   const walk = async (dir, rel) => {
     let items;
     try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
     for (const it of items) {
-      if (files.size >= BASE_MAX_FILES) return;
+      if (files.size >= BASE_MAX_FILES) { files.complete = false; return; }
       const r = rel ? `${rel}/${it.name}` : it.name;
       const abs = path.join(dir, it.name);
       if (it.isDirectory()) { if (!SKIP_DIRS.has(it.name)) await walk(abs, r); continue; }
-      if (!it.isFile()) continue;
+      // Links and anything else that is not a plain file: known to exist, contents not kept.
+      if (!it.isFile()) { files.set(r, { mtime: 0, size: 0, text: null, special: true }); continue; }
       let st;
-      try { st = await fsp.stat(abs); } catch { continue; }
+      try { st = await fsp.stat(abs); } catch { files.set(r, { mtime: 0, size: 0, text: null, special: true }); continue; }
       let text = null;
       if (st.size <= BASE_MAX_FILE && total + st.size <= BASE_MAX_TOTAL) {
         try { const b = await fsp.readFile(abs); if (!b.includes(0)) { text = b.toString('utf8'); total += st.size; } } catch { /* unreadable: not kept */ }
@@ -171,6 +177,9 @@ class AcpAgent {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    const child = this.child;
+    // Writing to an agent that has just died raises an error on the stream; it is handled by the exit below.
+    for (const s of [child.stdin, child.stdout, child.stderr]) s.on('error', () => {});
     this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data', (d) => this.onData(d));
     this.child.stderr.on('data', (d) => { this.stderr = (this.stderr + d).slice(-4000); });
@@ -178,6 +187,7 @@ class AcpAgent {
       const err = new Error(`${this.spec.name} stopped${why ? `: ${why}` : ''}.${this.stderr.trim() ? ` ${this.stderr.trim().split(/\r?\n/).slice(-3).join(' ')}` : ''}`);
       for (const w of this.waiting.values()) w.reject(err);
       this.waiting.clear();
+      if (this.child !== child) return; // an older process finishing after it was replaced
       this.child = null;
       this.sessionId = null;
     };
@@ -278,28 +288,34 @@ class AcpAgent {
     const base = this.baseline;
     if (!t || !base) return;
     const now = new Map();
+    let walkedAll = true;
     const walk = async (dir, rel) => {
       let items;
       try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
       for (const it of items) {
-        if (now.size >= BASE_MAX_FILES * 2) return;
+        if (now.size >= BASE_MAX_FILES * 2) { walkedAll = false; return; }
         const r = rel ? `${rel}/${it.name}` : it.name;
         const abs = path.join(dir, it.name);
         if (it.isDirectory()) { if (!SKIP_DIRS.has(it.name)) await walk(abs, r); continue; }
-        if (!it.isFile()) continue;
-        try { const st = await fsp.stat(abs); now.set(r, { mtime: st.mtimeMs, size: st.size }); } catch { /* vanished */ }
+        if (!it.isFile()) { now.set(r, { mtime: 0, size: 0, special: true }); continue; }
+        try { const st = await fsp.stat(abs); now.set(r, { mtime: st.mtimeMs, size: st.size }); } catch { now.set(r, { mtime: 0, size: 0, special: true }); }
       }
     };
     await walk(this.root, '');
     for (const [rel, cur] of now) {
       const was = base.get(rel);
+      if (cur.special || (was && was.special)) continue;
       if (was && was.mtime === cur.mtime && was.size === cur.size) continue;
       if (was && was.text === null) { was.mtime = cur.mtime; was.size = cur.size; continue; } // too large or not text: cannot be restored, so not listed
-      if (!was && cur.size > BASE_MAX_FILE) continue;
+      // A file the record has never seen is only "new" if the record covered the whole project.
+      // In a large project it may simply be a file beyond the limit, and must be left alone.
+      if (!was && (!base.complete || cur.size > BASE_MAX_FILE)) continue;
       await t.beforeChange(rel, was ? was.text : null);
       t.changed(rel);
       base.set(rel, { mtime: cur.mtime, size: cur.size, text: was ? was.text : null, noted: true });
     }
+    // Deletions can only be told apart from "not reached" when both passes covered everything.
+    if (!base.complete || !walkedAll) return;
     for (const [rel, was] of base) {
       if (now.has(rel) || was.gone || was.text === null) continue;
       was.gone = true; // deleted by the agent: undo puts it back
@@ -308,13 +324,28 @@ class AcpAgent {
     }
   }
 
-  // What a file held when this request started. undefined means "not known from the record".
+  // The user saved this file themselves during the request: it is theirs, not the agent's.
+  userSaved(rel) {
+    const base = this.baseline;
+    if (!base) return;
+    fsp.stat(path.join(this.root, rel)).then(async (st) => {
+      const was = base.get(rel);
+      let text = was ? was.text : null;
+      if (st.size <= BASE_MAX_FILE) { try { const b = await fsp.readFile(path.join(this.root, rel)); if (!b.includes(0)) text = b.toString('utf8'); } catch { /* keep what was known */ } }
+      if (this.baseline === base) base.set(rel, { mtime: st.mtimeMs, size: st.size, text });
+    }).catch(() => {});
+  }
+
+  // What a file held when this request started. undefined means "not known from the record", in
+  // which case the caller falls back to what the agent reported. null means "it did not exist",
+  // which makes Undo delete the file, so it is only ever returned when that is certain.
   before(rel, hint) {
     const base = this.baseline;
     if (!base) return hint;
     const was = base.get(rel);
-    if (was) return was.text !== null ? was.text : hint;            // too large to have been kept: fall back
-    return base.size < BASE_MAX_FILES ? null : hint;                // not there at the start: the agent created it
+    if (was) return was.text !== null ? was.text : hint;            // contents not kept: fall back
+    if (!base.complete || inSkippedDir(rel)) return hint;           // outside what the record covers
+    return null;                                                    // not there at the start: the agent created it
   }
 
   async onPermission({ toolCall, options }) {
@@ -406,12 +437,29 @@ class AcpAgent {
 
   // Send one message and wait for the agent to finish. Returns the reason it stopped.
   async prompt(text, { emit, approve, beforeChange, changed, signal }) {
-    await this.connect();
-    this.turn = { emit, approve, beforeChange, changed };
-    this.tools.clear();
-    try { this.baseline = await takeBaseline(this.root); } catch { this.baseline = null; }
-    const cancel = () => this.notify('session/cancel', { sessionId: this.sessionId });
+    // Stop can be pressed at any point, including while the agent is still starting up.
+    const stopped = () => { const e = new Error('Stopped.'); e.stopped = true; return e; };
+    if (signal.aborted) throw stopped();
+    let sent = false;
+    const cancel = () => {
+      if (sent && this.sessionId) this.notify('session/cancel', { sessionId: this.sessionId });
+      else this.dispose(); // not started yet: ending the process unblocks whatever is waiting
+    };
     signal.addEventListener('abort', cancel, { once: true });
+    try {
+      await this.connect();
+      if (signal.aborted) throw stopped();
+      this.turn = { emit, approve, beforeChange, changed };
+      this.tools.clear();
+      try { this.baseline = await takeBaseline(this.root); } catch { this.baseline = null; }
+      if (signal.aborted) throw stopped();
+    } catch (err) {
+      signal.removeEventListener('abort', cancel);
+      this.turn = null;
+      this.baseline = null;
+      throw signal.aborted ? stopped() : err;
+    }
+    sent = true;
     try {
       let r;
       try { r = await this.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }); }
@@ -429,8 +477,8 @@ class AcpAgent {
       return (r && r.stopReason) || 'end_turn';
     } finally {
       signal.removeEventListener('abort', cancel);
-      this.turn = null;
-      this.baseline = null;
+      // Only clear what this request set up: a later request may already be using the agent.
+      if (this.turn && this.turn.emit === emit) { this.turn = null; this.baseline = null; }
     }
   }
 
@@ -460,6 +508,22 @@ function folderBytes(dir) {
   return n;
 }
 
+// How to start one of an agent's own commands from Spark's copy: the program and its first arguments.
+// null when Spark has no copy of it.
+function cliCommand(cli) {
+  const fsx = require('fs');
+  if (cli === 'claude') {
+    try {
+      const scope = path.join(agentDir('claude'), 'node_modules', '@anthropic-ai');
+      const pkg = fsx.readdirSync(scope).find((d) => /^claude-agent-sdk-/.test(d));
+      const exe = pkg ? path.join(scope, pkg, process.platform === 'win32' ? 'claude.exe' : 'claude') : '';
+      return exe && fsx.existsSync(exe) ? { cmd: exe, args: [], env: {} } : null;
+    } catch { return null; }
+  }
+  const script = cli === 'codex' ? binOf(agentDir('codex'), '@openai/codex', 'codex') : cli === 'kimi' ? localEntry('kimi') : '';
+  return script ? { cmd: home.runtime, args: [QUIET, script], env: { ELECTRON_RUN_AS_NODE: '1' } } : null;
+}
+
 // Small launchers so each agent's own command (for example "claude auth login") works by name in
 // Spark's terminal, which has this folder on its path.
 function writeLaunchers() {
@@ -471,7 +535,7 @@ function writeLaunchers() {
     if (!target) return;
     const file = path.join(bin, win ? `${name}.cmd` : name);
     const body = win
-      ? (viaRuntime ? `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${home.runtime}" "${QUIET}" "${target}" %*\r\n` : `@echo off\r\n"${target}" %*\r\n`)
+      ? (viaRuntime ? `@echo off\r\nchcp 65001 >nul\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${home.runtime}" "${QUIET}" "${target}" %*\r\n` : `@echo off\r\nchcp 65001 >nul\r\n"${target}" %*\r\n`)
       : (viaRuntime ? `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec "${home.runtime}" "${QUIET}" "${target}" "$@"\n` : `#!/bin/sh\nexec "${target}" "$@"\n`);
     fsx.writeFileSync(file, body);
     if (!win) fsx.chmodSync(file, 0o755);
@@ -489,6 +553,23 @@ function writeLaunchers() {
 }
 const launcherDir = () => path.join(home.dir, 'bin');
 
+// The size of a folder, measured without holding up the rest of the app.
+async function folderBytesAsync(dir) {
+  let n = 0;
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop();
+    let items;
+    try { items = await fsp.readdir(d, { withFileTypes: true }); } catch { continue; }
+    for (const it of items) {
+      const p = path.join(d, it.name);
+      if (it.isDirectory()) stack.push(p);
+      else { try { n += (await fsp.stat(p)).size; } catch { /* vanished */ } }
+    }
+  }
+  return n;
+}
+
 const installing = new Map(); // id -> promise
 // Fetch an agent's official package into Spark's own folder. onProgress(bytesSoFar) while it downloads.
 function installAgent(id, onProgress = () => {}) {
@@ -500,16 +581,20 @@ function installAgent(id, onProgress = () => {}) {
   const dir = agentDir(id);
   fsx.mkdirSync(dir, { recursive: true });
   const job = new Promise((resolve, reject) => {
-    const child = spawn(home.runtime, [QUIET, home.npmCli, 'install', '--prefix', dir, '--no-audit', '--no-fund', '--loglevel=error', ...spec.packages], {
+    try { fsx.writeFileSync(path.join(dir, '.installing'), String(Date.now())); } catch { /* the folder check below still applies */ }
+    const child = spawn(home.runtime, [QUIET, home.npmCli, 'install', '--prefix', dir, '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error', ...spec.packages], {
       cwd: dir, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', npm_config_update_notifier: 'false' },
     });
     let err = '';
     child.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
-    const timer = setInterval(() => onProgress(folderBytes(dir)), 1200);
+    let measuring = false;
+    const timer = setInterval(() => { if (measuring) return; measuring = true; folderBytesAsync(dir).then((n) => onProgress(n)).catch(() => {}).finally(() => { measuring = false; }); }, 2000);
     const end = (fn) => (v) => { clearInterval(timer); installing.delete(id); fn(v); };
     child.once('error', end((e) => reject(new Error(`Could not start the installer: ${e.message}`))));
     child.once('exit', end((code) => {
+      // The marker goes only when the fetch really finished: until then the agent counts as missing.
+      if (code === 0) { try { fsx.rmSync(path.join(dir, '.installing'), { force: true }); } catch { /* checked again below */ } }
       if (code === 0 && localEntry(id)) { try { writeLaunchers(); } catch { /* the agent still works without them */ } resolve({ id, bytes: folderBytes(dir) }); }
       else reject(new Error(`Installing ${spec.name} did not finish${err.trim() ? `: ${err.trim().split(/\r?\n/).slice(-2).join(' ')}` : '. Check the internet connection and try again.'}`));
     }));
@@ -550,7 +635,8 @@ function removeAgent(id) {
   if (!AGENTS[id] || !home.dir) return false;
   const a = running.get(id);
   if (a) { a.dispose(); running.delete(id); }
-  require('fs').rmSync(agentDir(id), { recursive: true, force: true });
+  require('fs').rmSync(agentDir(id), { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+  try { require('fs').rmSync(path.join(launcherDir(), process.platform === 'win32' ? `${AGENTS[id].cli}.cmd` : AGENTS[id].cli), { force: true }); } catch { /* nothing to remove */ }
   return true;
 }
 
@@ -558,14 +644,15 @@ const INIT = (version) => ({ protocolVersion: 1, clientCapabilities: { fs: { rea
 
 // ----- which account, and signing out -----
 // Run one of an agent's own commands (through Spark's launcher for it) and return what it prints.
-function runCli(cli, args, timeoutMs = 20000) {
+function runCli(cli, args, timeoutMs = 45000) {
   return new Promise((resolve) => {
-    const win = process.platform === 'win32';
-    const launcher = path.join(launcherDir(), win ? `${cli}.cmd` : cli);
-    const file = require('fs').existsSync(launcher) ? launcher : which(cli);
-    if (!file) return resolve({ ok: false, out: '' });
     const done = (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout || ''}${stderr || ''}` });
-    if (win) execFile('cmd.exe', ['/d', '/c', file, ...args], { windowsHide: true, timeout: timeoutMs }, done);
+    const c = cliCommand(cli);
+    // Spark's own copy is started directly, so odd characters in the user's folder name cannot break it.
+    if (c) return execFile(c.cmd, [...c.args, ...args], { windowsHide: true, timeout: timeoutMs, env: { ...process.env, ...c.env } }, done);
+    const file = which(cli);
+    if (!file) return resolve({ ok: false, out: '' });
+    if (process.platform === 'win32') execFile('cmd.exe', ['/d', '/c', file, ...args], { windowsHide: true, timeout: timeoutMs }, done);
     else execFile(file, args, { timeout: timeoutMs }, done);
   });
 }
@@ -585,7 +672,7 @@ async function accountInfo(id) {
   if (id === 'codex') {
     const r = await runCli('codex', ['login', 'status']);
     const line = r.out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0] || '';
-    return /logged in/i.test(line) ? { name: '', detail: line.replace(/^Logged in using /i, 'Signed in with ') } : null;
+    return /^logged in/i.test(line) ? { name: '', detail: line.replace(/^Logged in using /i, 'Signed in with ') } : null;
   }
   return null; // Kimi does not say which account is signed in
 }
@@ -639,10 +726,15 @@ async function accountStatus(id, cwd, version) {
 // Start the agent's own sign-in. Where the agent can do it itself, it opens the vendor's page in
 // the browser and this resolves once that finishes. Otherwise the caller runs the returned command
 // in the terminal, which is that tool's own sign-in too. Spark never sees the login either way.
+let signingIn = null; // the agent process carrying out a sign-in of its own, so it can be cancelled
+function cancelSignIn() { const a = signingIn; signingIn = null; if (a) a.dispose(); }
+
 async function signIn(id, cwd, version) {
   const spec = AGENTS[id];
   if (!spec) throw new Error('Unknown agent.');
+  cancelSignIn();
   const a = new AcpAgent(id, cwd, version);
+  signingIn = a;
   try {
     a.start();
     const init = await a.request('initialize', INIT(version), 150000);
@@ -651,7 +743,7 @@ async function signIn(id, cwd, version) {
     await a.request('authenticate', { methodId: m.id }, 10 * 60 * 1000);
     await a.request('session/new', { cwd, mcpServers: [] }, 120000);
     return { signedIn: true };
-  } finally { a.dispose(); }
+  } finally { if (signingIn === a) signingIn = null; a.dispose(); }
 }
 
 // One running agent per kind; a new chat or a different folder starts a fresh one.
@@ -664,5 +756,7 @@ function getAgent(id, root, clientVersion) {
   return a;
 }
 function disposeAll() { for (const a of running.values()) a.dispose(); running.clear(); }
+// The user saved a file themselves while a request was running: do not count it as the agent's change.
+function userSaved(root, rel) { for (const a of running.values()) if (a.root === root && a.turn) a.userSaved(rel); }
 
-module.exports = { AGENTS, configure, listAgents, getAgent, disposeAll, accountStatus, signIn, installAgent, removeAgent, launcherDir, missingAgents, installMissing, removeRetired, writeLaunchers, accountInfo, signOut };
+module.exports = { AGENTS, configure, listAgents, getAgent, disposeAll, accountStatus, signIn, installAgent, removeAgent, launcherDir, missingAgents, installMissing, removeRetired, writeLaunchers, accountInfo, signOut, cliCommand, userSaved, cancelSignIn };

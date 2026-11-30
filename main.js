@@ -76,9 +76,32 @@ function startTerm(cols, rows) {
 // ---------- app state (last folder, window size) ----------
 
 const userDir = (...parts) => path.join(app.getPath('userData'), ...parts);
-const loadState = () => { try { return JSON.parse(fs.readFileSync(userDir('state.json'), 'utf8')); } catch { return {}; } };
+// Settings and window state. Read once and kept in memory; written to a temporary file and moved
+// into place, with the previous copy kept as a backup. A read that fails (a file half-written by a
+// crash, or locked by another program) falls back to the backup rather than starting from nothing.
+let stateCache = null;
+function readStateFile(file) {
+  const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not an object');
+  return j;
+}
+function loadState() {
+  if (stateCache) return stateCache;
+  const file = userDir('state.json');
+  try { stateCache = readStateFile(file); return stateCache; } catch { /* missing or damaged: try the backup */ }
+  try { stateCache = readStateFile(`${file}.bak`); return stateCache; } catch { /* no usable backup */ }
+  stateCache = {};
+  return stateCache;
+}
 function saveState(patch) {
-  try { fs.writeFileSync(userDir('state.json'), JSON.stringify({ ...loadState(), ...patch })); } catch { /* not critical */ }
+  stateCache = { ...loadState(), ...patch };
+  const file = userDir('state.json');
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(stateCache));
+    try { if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak`); } catch { /* the backup is a convenience */ }
+    fs.renameSync(`${file}.tmp`, file);
+  } catch { /* kept in memory for this run */ }
 }
 
 // ---------- app-wide settings and the model tier ----------
@@ -127,6 +150,12 @@ function cloudBackend() {
 
 // null means "use the local models".
 function backendFor(mode) {
+  if (String(mode || '').startsWith('agent:')) {
+    // A subscription plan answers chat requests only. For the small jobs Spark does itself
+    // (editing a selection), use the local models or an API key if there is one.
+    if (localReady()) return null;
+    try { return cloudBackend(); } catch { throw new Error('This needs a local model or an API key. A subscription plan can only be used from the chat.'); }
+  }
   if (mode === 'cloud' || !localReady()) return cloudBackend();
   return null;
 }
@@ -255,6 +284,7 @@ function setUpdate(patch) {
 async function checkForUpdate(manual = false) {
   if (!manual && !app.isPackaged) return update;
   if (update.state === 'downloading' || update.state === 'installing') return update;
+  if (!manual && update.state === 'ready') return update;
   setUpdate({ state: 'checking', message: '' });
   try {
     const r = await updater.check(repoSlug(), currentVersion());
@@ -471,12 +501,18 @@ function setRoot(root) {
 }
 
 // Where Spark works when no folder has been opened: DocumentsSpark Projects.
+let defaultDirCache = ''; // worked out once per run
 function defaultProjectDir() {
-  const choices = process.env.SPARK_USER_DATA ? [userDir('Projects')] : [path.join(app.getPath('documents'), 'Spark Projects'), userDir('Projects')];
+  if (defaultDirCache) return defaultDirCache;
+  const choices = [];
+  // Documents can be missing or point at a disconnected network folder; asking for it can throw.
+  if (!process.env.SPARK_USER_DATA) { try { choices.push(path.join(app.getPath('documents'), 'Spark Projects')); } catch { /* fall through to Spark's own folder */ } }
+  choices.push(userDir('Projects'));
   for (const dir of choices) {
-    try { fs.mkdirSync(dir, { recursive: true }); return dir; } catch { /* try the next place */ }
+    try { fs.mkdirSync(dir, { recursive: true }); defaultDirCache = dir; return dir; } catch { /* try the next place */ }
   }
-  return os.homedir();
+  defaultDirCache = os.homedir();
+  return defaultDirCache;
 }
 
 // home: true while working in Spark's own folder, which is what "no project open" means.
@@ -492,7 +528,8 @@ function detectCheck(root) {
   try {
     const isTest = (f) => /^test_.+\.py$|.+_test\.py$/.test(f);
     const inTests = has('tests') && fs.statSync(path.join(root, 'tests')).isDirectory() && fs.readdirSync(path.join(root, 'tests')).some(isTest);
-    if (has('pytest.ini') || has('conftest.py') || inTests || fs.readdirSync(root).some(isTest)) return 'python -m pytest -q';
+    const py = process.platform === 'win32' ? 'python' : 'python3';
+  if (has('pytest.ini') || has('conftest.py') || inTests || fs.readdirSync(root).some(isTest)) return `${py} -m pytest -q`;
   } catch { /* carry on */ }
   if (has('Cargo.toml')) return 'cargo test';
   if (has('go.mod')) return 'go test ./...';
@@ -517,20 +554,50 @@ function testCounts(out) {
   return total ? { passed, failed, total } : null;
 }
 
+// The command runs through the user's login shell on macOS and Linux, so tools installed with
+// Homebrew, nvm and the like are found (an app started from the Dock gets only a minimal PATH).
+const runningChecks = new Set();
+function killTree(child) {
+  if (!child || child.exitCode !== null) return;
+  if (process.platform === 'win32') { try { require('child_process').spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }); } catch { /* already gone */ } }
+  else { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } } }
+}
 function runCheck(command, cwd) {
-  const { exec } = require('child_process');
+  const { spawn } = require('child_process');
   return new Promise((resolve) => {
     const started = Date.now();
-    exec(command, { cwd, timeout: 180000, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1' } }, (err, stdout, stderr) => {
-      const output = `${stdout || ''}${stderr ? `\n${stderr}` : ''}`.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
-      const timedOut = !!(err && err.killed);
-      const ok = !err;
-      const n = testCounts(output);
-      const summary = timedOut ? 'Check timed out after 3 minutes'
-        : ok ? (n ? `Tests passed, ${n.passed} of ${n.total}` : 'Check passed')
-          : (n && n.failed ? `Tests failed, ${n.failed} of ${n.total}` : 'Check failed');
-      resolve({ ok, command, summary, output: output.slice(-12000), ms: Date.now() - started });
+    const win = process.platform === 'win32';
+    const shell = win ? (process.env.ComSpec || 'cmd.exe') : (process.env.SHELL || '/bin/sh');
+    const child = spawn(shell, win ? ['/d', '/s', '/c', `"${command}"`] : ['-lc', command], {
+      cwd, windowsHide: true, windowsVerbatimArguments: win, detached: !win,
+      env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
     });
+    runningChecks.add(child);
+    let out = '';
+    let state = '';
+    const add = (d) => { out = (out + d).slice(-400000); };
+    child.stdout.on('data', add);
+    child.stderr.on('data', add);
+    let settled = false;
+    const finish = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      runningChecks.delete(child);
+      const output = out.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
+      const ok = !state && code === 0;
+      const n = testCounts(output);
+      const summary = state === 'timeout' ? 'Check timed out after 3 minutes'
+        : state === 'failed' ? 'The check could not be started'
+          : ok ? (n ? `Tests passed, ${n.passed} of ${n.total}` : 'Check passed')
+            : (n && n.failed ? `Tests failed, ${n.failed} of ${n.total}` : 'Check failed');
+      resolve({ ok, command, summary, output: output.slice(-12000), ms: Date.now() - started });
+    };
+    // A test runner that never exits is stopped along with everything it started, and the result
+    // is reported straight away rather than waiting on processes that may hold the output open.
+    const timer = setTimeout(() => { state = 'timeout'; killTree(child); finish(-1); }, 180000);
+    child.once('error', (e) => { state = 'failed'; add(String(e.message)); finish(-1); });
+    child.once('exit', (code) => setTimeout(() => finish(code), 150));
   });
 }
 
@@ -548,7 +615,7 @@ function registerIpc() {
   });
   ipcMain.handle('fs:list', (_e, rel) => { need(); return ws.listDir(rel); });
   ipcMain.handle('fs:read', (_e, rel) => { need(); return ws.readText(rel); });
-  ipcMain.handle('fs:write', (_e, rel, content) => { need(); return ws.writeText(rel, content); });
+  ipcMain.handle('fs:write', async (_e, rel, content) => { need(); const r = await ws.writeText(rel, content); try { acp.userSaved(ws.root, ws.rel(ws.abs(rel))); } catch { /* tracking only */ } return r; });
   // Show the project folder (or one item inside it) in File Explorer.
   ipcMain.handle('folder:reveal', async (_e, rel) => {
     need();
@@ -595,29 +662,39 @@ function registerIpc() {
   ipcMain.handle('signin:start', (e, id, cols, rows) => {
     const spec = acp.AGENTS[String(id)];
     if (!spec || !spec.signIn) throw new Error('This agent has no sign-in command.');
-    if (!pty) throw new Error('The sign-in window could not be loaded on this computer.');
     stopSignIn();
-    const onWindows = process.platform === 'win32';
-    const launcher = path.join(acp.launcherDir(), onWindows ? `${spec.signIn.cli}.cmd` : spec.signIn.cli);
-    if (!fs.existsSync(launcher)) throw new Error(`${spec.name} is still being installed. Try again in a moment.`);
-    const line = `"${launcher}" ${spec.signIn.args.join(' ')}`.trim();
-    // On Windows the launcher is a .cmd file, which the command processor runs; arguments are passed separately so paths with spaces work.
-    const p = pty.spawn(onWindows ? 'cmd.exe' : '/bin/sh', onWindows ? ['/d', '/c', launcher, ...spec.signIn.args] : ['-c', line], {
-      name: 'xterm-256color', cols: Math.max(20, cols | 0) || 90, rows: Math.max(6, rows | 0) || 18,
-      cwd: agentScratch(),
-      env: { ...process.env, PATH: `${acp.launcherDir()}${path.delimiter}${process.env.PATH || process.env.Path || ''}` },
-    });
-    signProc = p;
+    const c = acp.cliCommand(spec.signIn.cli);
+    if (!c) throw new Error(`${spec.name} is still being installed. Try again in a moment.`);
+    const args = [...c.args, ...spec.signIn.args];
+    const env = { ...process.env, ...c.env, PATH: `${acp.launcherDir()}${path.delimiter}${process.env.PATH || process.env.Path || ''}` };
     const to = e.sender;
     const send = (msg) => { if (!to.isDestroyed()) to.send('signin:event', msg); };
     signText = '';
-    p.onData((d) => { if (signProc === p) { signText = (signText + d.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')).slice(-8000); send({ type: 'data', data: d }); } });
-    p.onExit(() => { if (signProc === p) { signProc = null; send({ type: 'exit' }); } });
+    const seen = (d) => { signText = (signText + String(d).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')).slice(-8000); };
+    let p;
+    if (pty) {
+      p = pty.spawn(c.cmd, args, { name: 'xterm-256color', cols: Math.max(20, cols | 0) || 90, rows: Math.max(6, rows | 0) || 18, cwd: agentScratch(), env });
+      p.onData((d) => { if (signProc === p) { seen(d); send({ type: 'data', data: d }); } });
+      p.onExit(() => { if (signProc === p) { signProc = null; send({ type: 'exit' }); } });
+    } else {
+      // No terminal component on this system: run it as a plain background program instead.
+      const child = require('child_process').spawn(c.cmd, args, { cwd: agentScratch(), env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      p = { write: (d) => { try { child.stdin.write(d); } catch { /* ended */ } }, kill: () => { try { child.kill(); } catch { /* ended */ } } };
+      for (const s of [child.stdin, child.stdout, child.stderr]) s.on('error', () => {});
+      const on = (d) => { if (signProc === p) { seen(d); send({ type: 'data', data: String(d) }); } };
+      child.stdout.on('data', on);
+      child.stderr.on('data', on);
+      const end = () => { if (signProc === p) { signProc = null; send({ type: 'exit' }); } };
+      child.once('exit', end);
+      child.once('error', end);
+    }
+    signProc = p;
     if (spec.signIn.type) setTimeout(() => { if (signProc === p) p.write(spec.signIn.type); }, 4500);
     return true;
   });
   ipcMain.on('signin:input', (_e, d) => { if (typeof d === 'string') signProc?.write(d); });
   ipcMain.handle('signin:stop', () => { stopSignIn(); return true; });
+  ipcMain.handle('acp:signInCancel', () => { acp.cancelSignIn(); return true; });
   // Opens a sign-in address in the browser, but only one the agent's own sign-in printed.
   ipcMain.handle('signin:open', (_e, url) => {
     const u = String(url || '');
@@ -654,6 +731,7 @@ function registerIpc() {
     need();
     if (id === session.activeId) {
       if (agent.busy) agent.stop();
+      acp.disposeAll(); // a plan's agent must not carry on into the next chat
       const chat = activeChat();
       chat.transcript.length = 0;
       chat.title = '';
@@ -717,11 +795,12 @@ function registerIpc() {
   ipcMain.handle('fs:files', () => { need(); return ws.listFiles(); });
   ipcMain.handle('fs:search', (_e, query) => { need(); return ws.search(query, 200); });
   ipcMain.handle('fs:create', (_e, rel, isDir) => { need(); return ws.create(rel, !!isDir); });
-  ipcMain.handle('fs:rename', (_e, from, to) => { need(); return ws.rename(from, to); });
+  ipcMain.handle('fs:rename', async (_e, from, to) => { need(); const r = await ws.rename(from, to); try { agent.pathMoved(ws.rel(ws.abs(from)), r); saveSoon(); } catch { /* tracking only */ } return r; });
   ipcMain.handle('fs:trash', async (_e, rel) => {
     need();
     const p = ws.abs(rel);
     if (p.toLowerCase() === ws.root.toLowerCase()) throw new Error('Refusing to delete the project folder');
+    try { agent.pathRemoved(ws.rel(p)); saveSoon(); } catch { /* tracking only */ }
     await shell.trashItem(p);
     return true;
   });
@@ -786,7 +865,7 @@ function registerIpc() {
     return runCheck(c.command, ws.root);
   });
   ipcMain.handle('changes:keep', (_e, rel) => { agent?.keepChange(rel || null); saveSoon(); });
-  ipcMain.handle('changes:undo', async (_e, rel) => { need(); const r = await agent.undoChange(rel || null); saveSoon(); return r; });
+  ipcMain.handle('changes:undo', async (_e, rel, force) => { need(); const r = await agent.undoChange(rel || null, !!force); saveSoon(); return r; });
 
   ipcMain.handle('session:get', () => (session ? { transcript: session.transcript, ui: session.ui, busy: !!agent?.busy } : null));
   ipcMain.handle('session:ui', (_e, ui) => {
@@ -797,7 +876,7 @@ function registerIpc() {
       think: !!ui.think,
       orchestrator: !!ui.orchestrator,
       review: !!ui.review,
-      mode: ui.mode === 'cloud' ? 'cloud' : 'local',
+      mode: ui.mode === 'cloud' ? 'cloud' : /^agent:[a-z]+$/.test(String(ui.mode)) ? ui.mode : 'local',
       previewOpen: !!ui.previewOpen,
       previewUrl: typeof ui.previewUrl === 'string' ? ui.previewUrl.slice(0, 500) : '',
     };
@@ -949,7 +1028,16 @@ function startMain() {
 }
 
 function createWindow() {
-  const b = loadState().bounds || {};
+  const b = { ...(loadState().bounds || {}) };
+  // A position saved on a monitor that is no longer attached would open the window out of sight.
+  try {
+    const { screen } = require('electron');
+    const onScreen = Number.isFinite(b.x) && Number.isFinite(b.y) && screen.getAllDisplays().some((d) => {
+      const a = d.workArea;
+      return b.x + 120 > a.x && b.x < a.x + a.width - 120 && b.y >= a.y - 10 && b.y < a.y + a.height - 80;
+    });
+    if (!onScreen) { delete b.x; delete b.y; }
+  } catch { delete b.x; delete b.y; }
   win = new BrowserWindow({
     width: b.width || 1440,
     height: b.height || 900,
@@ -972,9 +1060,24 @@ function createWindow() {
   if (b.maximized) win.maximize();
   win.once('ready-to-show', () => win.show());
   win.on('focus', () => win.flashFrame(false));
-  win.on('close', () => {
+  // Closing asks the window first, so unsaved work is saved or the user is asked about it.
+  let closeAllowed = false;
+  let closeTimer = null;
+  win.on('close', (e) => {
     if (process.env.SPARK_SELFTEST) return;
     saveState({ bounds: { ...win.getNormalBounds(), maximized: win.isMaximized() } });
+    if (closeAllowed || win.webContents.isDestroyed() || win.webContents.isCrashed()) return;
+    e.preventDefault();
+    win.webContents.send('app:closing');
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => { closeAllowed = true; if (!win.isDestroyed()) win.close(); }, 8000); // a window that cannot answer still closes
+  });
+  ipcMain.removeAllListeners('app:closeAnswer');
+  ipcMain.on('app:closeAnswer', (_e, ok) => {
+    clearTimeout(closeTimer);
+    if (!ok) return;
+    closeAllowed = true;
+    if (win && !win.isDestroyed()) win.close();
   });
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
@@ -1027,8 +1130,21 @@ if (!app.requestSingleInstanceLock()) {
     w.focus();
   });
 
+  // Problems in the background must never take the whole app down or leave it half started.
+  process.on('uncaughtException', (err) => { try { fs.appendFileSync(userDir('errors.log'), `${new Date().toISOString()} ${err && err.stack ? err.stack : err}\n`); } catch { /* nowhere to write */ } });
+  process.on('unhandledRejection', (err) => { try { fs.appendFileSync(userDir('errors.log'), `${new Date().toISOString()} (promise) ${err && err.stack ? err.stack : err}\n`); } catch { /* nowhere to write */ } });
+
   app.whenReady().then(async () => {
-    Menu.setApplicationMenu(null);
+   try {
+    if (process.platform === 'darwin') {
+      // On macOS the Edit menu is what makes Cmd+C, Cmd+V, Cmd+A and Cmd+Z work in every text field.
+      Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
+      // The terminal helper must be runnable; some downloads of it arrive without that permission.
+      try {
+        const base = path.join(__dirname, 'node_modules', 'node-pty', 'prebuilds');
+        for (const d of fs.readdirSync(base)) { const h = path.join(base, d, 'spawn-helper'); if (fs.existsSync(h)) fs.chmodSync(h, 0o755); }
+      } catch { /* not present in this build */ }
+    } else Menu.setApplicationMenu(null);
     app.setAppUserModelId('local.spark.ide');
     // Work out how much GPU memory this machine has, and choose a model set that fits it.
     try { hardware = await detectGpuMemory(); } catch { /* keep the default */ }
@@ -1058,6 +1174,13 @@ if (!app.requestSingleInstanceLock()) {
     sensors.start();
     checkForUpdate();
     setInterval(() => checkForUpdate(), 6 * 60 * 60 * 1000).unref(); // look again a few times a day
+   } catch (err) {
+      // Nothing can be shown in a window that never opened: say what happened and quit cleanly, so
+      // the next start is not blocked by a hidden copy still running.
+      try { fs.appendFileSync(userDir('errors.log'), `${new Date().toISOString()} (startup) ${err && err.stack ? err.stack : err}\n`); } catch { /* nowhere to write */ }
+      try { dialog.showErrorBox('Spark could not start', `${err && err.message ? err.message : err}\n\nDetails were saved to errors.log in Spark's data folder.`); } catch { /* no display */ }
+      app.exit(1);
+   }
   });
 
   app.on('window-all-closed', () => app.quit());
@@ -1066,6 +1189,9 @@ if (!app.requestSingleInstanceLock()) {
     killTerm();
     servers?.stopAll();
     acp.disposeAll();
+    acp.cancelSignIn();
+    for (const c of runningChecks) killTree(c);
+    updateAbort?.abort();
     sensors?.stop();
   });
 }

@@ -1,0 +1,57 @@
+// A stand-in ACP agent for testing Spark's client: speaks JSON-RPC, one message per line.
+const path = require('path');
+let buf = '';
+let nextId = 1000;
+const waiting = new Map();
+const out = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+const ask = (method, params) => new Promise((resolve, reject) => { const id = nextId++; waiting.set(id, { resolve, reject }); out({ id, method, params }); });
+const update = (sessionId, u) => out({ method: 'session/update', params: { sessionId, update: u } });
+let signedIn = process.env.MOCK_SIGNED_OUT !== '1';
+console.log('Mock agent starting (this banner line is not JSON)');
+
+async function handle(msg) {
+  if (msg.method === 'initialize') { if (process.env.MOCK_SLOW_START) await new Promise((r) => setTimeout(r, Number(process.env.MOCK_SLOW_START))); return out({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [{ id: 'login', name: 'Log in', type: 'terminal' }] } }); }
+  if (msg.method === 'session/new') {
+    if (!signedIn) return out({ id: msg.id, error: { code: -32000, message: 'Authentication required' } });
+    return out({ id: msg.id, result: { sessionId: 's1' } });
+  }
+  if (msg.method === 'session/prompt') {
+    const s = msg.params.sessionId;
+    const cwd = process.cwd();
+    const file = path.join(cwd, process.env.MOCK_FILE || 'notes.txt');
+    update(s, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'I should read notes.txt first. ' } });
+    update(s, { sessionUpdate: 'plan', entries: [{ content: 'Read notes.txt', priority: 'high', status: 'in_progress' }, { content: 'Add a line', priority: 'medium', status: 'pending' }] });
+    update(s, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read notes.txt', kind: 'read', status: 'in_progress', locations: [{ path: file }] });
+    const r = await ask('fs/read_text_file', { sessionId: s, path: file });
+    if (process.env.MOCK_PAUSE) await new Promise((res) => setTimeout(res, Number(process.env.MOCK_PAUSE)));
+    update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' });
+    let outside = 'allowed';
+    try { await ask('fs/read_text_file', { sessionId: s, path: path.join(cwd, '..', 'secret.txt') }); } catch (e) { outside = 'refused'; }
+    update(s, { sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Edit notes.txt', kind: 'edit', status: 'pending', locations: [{ path: file }] });
+    const perm = await ask('session/request_permission', { sessionId: s, toolCall: { toolCallId: 't2', title: 'Edit notes.txt', kind: 'edit', locations: [{ path: file }] }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] });
+    const allowed = perm.outcome && perm.outcome.optionId === 'yes';
+    if (allowed) {
+      const next = r.content + 'added by the agent\n';
+      await ask('fs/write_text_file', { sessionId: s, path: file, content: next });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed', content: [{ type: 'diff', path: file, oldText: r.content, newText: next }] });
+    } else update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'failed' });
+    update(s, { sessionUpdate: 'plan', entries: [{ content: 'Read notes.txt', priority: 'high', status: 'completed' }, { content: 'Add a line', priority: 'medium', status: allowed ? 'completed' : 'pending' }] });
+    update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Done. Outside read was ${outside}.` } });
+    return out({ id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+  if (msg.id !== undefined && msg.method) out({ id: msg.id, error: { code: -32601, message: 'unknown' } });
+}
+
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => {
+  buf += d;
+  let nl;
+  while ((nl = buf.indexOf('\n')) >= 0) {
+    const line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === undefined) { const w = waiting.get(msg.id); if (w) { waiting.delete(msg.id); if (msg.error) w.reject(new Error(msg.error.message)); else w.resolve(msg.result); } continue; }
+    handle(msg).catch((e) => process.stderr.write(String(e) + '\n'));
+  }
+});

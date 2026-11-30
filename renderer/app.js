@@ -10,6 +10,7 @@ const el = (tag, cls, text) => {
   return n;
 };
 
+let lastUserKey = 0; // when the user last pressed a key, so the assistant does not switch files mid-typing
 let atHome = false; // true while no project is open (Spark is working in its own folder)
 let editor = null;
 let diffEditor = null;
@@ -81,7 +82,7 @@ function initEditor() {
     inlineSuggest: { enabled: true },
   };
   editor = monaco.editor.create($('editor'), { ...common, model: null });
-  diffEditor = monaco.editor.createDiffEditor($('diff'), { ...common, readOnly: true, renderSideBySide: false, originalEditable: false, renderOverviewRuler: false });
+  diffEditor = monaco.editor.createDiffEditor($('diff'), { ...common, readOnly: true, renderSideBySide: false, originalEditable: false, renderOverviewRuler: false, ignoreTrimWhitespace: false });
   diffEditor.onDidUpdateDiff(() => drawHunks());
   // TypeScript/JavaScript checking: understand JSX, and report syntax errors only. Without the
   // project's own type information, deeper checks would underline nearly every line.
@@ -307,7 +308,11 @@ async function restoreSession() {
     $('think').checked = !!s.ui.think;
     $('use-orch').checked = !!s.ui.orchestrator;
     $('use-review').checked = !!s.ui.review;
-    chatMode = s.ui.mode === 'cloud' ? 'cloud' : 'local';
+    // The last model picked is used everywhere; a plan picked in setup or the menu is remembered across
+    // folders. Otherwise use what this project was last set to.
+    let remembered = '';
+    try { remembered = localStorage.getItem('spark.agentMode') || ''; } catch { /* not available */ }
+    chatMode = /^agent:/.test(remembered) ? remembered : s.ui.mode === 'cloud' ? 'cloud' : 'local';
     syncMode();
     syncModeUi();
     await applyPreviewState(s.ui);
@@ -428,7 +433,8 @@ async function followFile(path, createIfMissing = false) {
     await openFile(path, true, false);
     if (!tabs.has(path) && createIfMissing) createTab(path, '', true);
   }
-  if (tabs.has(path) && (activePath !== path || review)) activate(path, false);
+  const typing = !review && editor && editor.hasTextFocus() && Date.now() - lastUserKey < 6000;
+  if (tabs.has(path) && (activePath !== path || review) && !typing) activate(path, false);
 }
 
 function markLive(model, from, to) {
@@ -612,6 +618,7 @@ function closeTab(path, force = false) {
 
 async function saveTab(t) {
   if (!t || !isDirty(t)) return;
+  if (agentIsWriting(t.path)) return; // the buffer is mid-way through an edit; it settles to the real file when that ends
   await api.writeFile(t.path, t.model.getValue());
   t.saved = t.model.getAlternativeVersionId();
   renderTabs();
@@ -664,10 +671,41 @@ async function loadDir(container, rel, depth) {
     if (expanded.has(e.path)) await setOpen(true);
   }
 }
-async function refreshTree() {
-  if (!hasFolder) return;
-  await loadDir($('tree'), '', 0);
-  markTree();
+let treeRun = null;
+let treeAgain = false;
+function refreshTree() {
+  if (treeRun) { treeAgain = true; return treeRun; }
+  treeRun = (async () => {
+    do {
+      treeAgain = false;
+      if (!hasFolder) return;
+      await loadDir($('tree'), '', 0);
+      markTree();
+    } while (treeAgain);
+  })().catch(() => {}).finally(() => { treeRun = null; });
+  return treeRun;
+}
+
+// Files changed outside the editor (a git pull, a formatter, a command the assistant ran): bring
+// every open tab that has no unsaved typing up to date, so stale text is never saved over them.
+let tabsRefreshing = false;
+async function refreshCleanTabs() {
+  if (tabsRefreshing || replaying || !hasFolder) return;
+  tabsRefreshing = true;
+  try {
+    for (const t of [...tabs.values()]) {
+      if (t.isNew || isDirty(t) || agentIsWriting(t.path) || t.model.isDisposed()) continue;
+      let disk;
+      try { disk = await api.readFile(t.path); } catch { continue; } // removed or unreadable: leave the tab as it is
+      if (tabs.get(t.path) !== t || isDirty(t) || agentIsWriting(t.path)) continue;
+      if (t.model.getValue() === disk) continue;
+      const view = editor.getModel() === t.model ? editor.saveViewState() : null;
+      t.model.setValue(disk);
+      t.saved = t.model.getAlternativeVersionId();
+      if (view) editor.restoreViewState(view);
+    }
+    renderTabs();
+  } finally { tabsRefreshing = false; }
 }
 
 async function applyState(state) {
@@ -715,6 +753,7 @@ async function closeProject() {
 }
 
 async function openFolder(path) {
+  if (busy) return notice('The assistant is still working. Wait for it to finish, or stop it, then switch folders.');
   if ([...tabs.values()].some(isDirty) && !(await uiConfirm({ title: 'Open another folder?', body: 'You have unsaved changes. They will be lost if you switch folders now.', ok: 'Open anyway', cancel: 'Stay here', danger: true }))) return;
   const before = (await api.getState()).root;
   const state = typeof path === 'string' ? await api.openFolderPath(path) : await api.openFolder();
@@ -785,7 +824,7 @@ function endStream() {
 function handleEvent(e) {
   if (!replaying) activityEvent(e);
   switch (e.type) {
-    case 'cmd': if (!replaying) onCommandEvent(e); break;
+    case 'cmd': if (!replaying) { onCommandEvent(e); if (e.phase === 'end') refreshCleanTabs(); } break;
     case 'token': {
       if (!stream || stream.agent !== e.agent) {
         endStream();
@@ -900,8 +939,10 @@ function finishRun() {
   if (coderCard) { coderCard.root.classList.remove('running'); coderCard.state.textContent = 'stopped'; coderCard = null; }
   for (const row of toolRows.values()) row.classList.remove('running');
   toolRows.clear();
+  const halfWritten = [...new Set([...live.values()].map((s) => s.path).filter(Boolean))];
   live.clear();
   liveDecor?.clear();
+  for (const p of halfWritten) liveSettle(p);
   setBusy(false);
   if (!replaying) refreshTree();
 }
@@ -912,6 +953,7 @@ async function sendMessage() {
   if (!text || busy) return;
   if (!hasFolder) return notice('Open a folder first so the assistant has a project to work in.');
   if (!(await cloudGate())) return;
+  await Promise.all([...agentEdits.values()]).catch(() => {}); // let any edit still being shown finish first
   try { await saveAll(); } catch (e) { return notice(`Could not save open files: ${cleanError(e)}`, 'error'); }
   let selection = '';
   if (!review && activePath && editor.getModel()) {
@@ -925,8 +967,12 @@ async function sendMessage() {
   setBusy(true);
   try {
     const started = await api.agentSend({ text, activeFile: activePath, selection, think: $('think').checked, direct: !$('use-orch').checked, review: $('use-review').checked, mode: effectiveMode() });
-    if (!started) notice('The assistant is still working on the previous request.');
-    else addRestore(bubble, started);
+    if (!started) {
+      setBusy(false);
+      bubble.remove();
+      if (!$('input').value) { $('input').value = text; autoGrow(); }
+      notice('The assistant is still finishing something (for example, compacting the chat). Send again in a moment.');
+    } else addRestore(bubble, started);
   } catch (e) {
     setBusy(false);
     notice(cleanError(e), 'error');
@@ -1066,11 +1112,22 @@ function closeReview(restore) {
 }
 
 async function keepChange(path) { await api.changeKeep(path || null); }
-async function undoChange(path) {
+async function undoChange(path, force = false) {
   try {
-    const undone = await api.changeUndo(path || null);
-    for (const u of undone) if (u.deleted) closeTab(u.path, true);
-    await reloadTabs(undone.filter((u) => !u.deleted).map((u) => u.path));
+    const undone = await api.changeUndo(path || null, force);
+    const clash = undone.filter((u) => u.conflict);
+    if (clash.length && !force) {
+      const names = clash.map((u) => u.path).slice(0, 6).join(', ');
+      const ok = await uiConfirm({
+        title: clash.length === 1 ? 'This file has changed since the assistant edited it' : 'These files have changed since the assistant edited them',
+        body: [names, 'Undoing puts back the version from before the assistant\'s first edit, so the later changes are lost too.'],
+        ok: 'Undo anyway', cancel: 'Keep as it is', danger: true,
+      });
+      if (ok) for (const u of clash) await undoChange(u.path, true);
+    }
+    const done = undone.filter((u) => !u.conflict);
+    for (const u of done) if (u.deleted) closeTab(u.path, true);
+    await reloadTabs(done.filter((u) => !u.deleted).map((u) => u.path));
     await refreshTree();
   } catch (e) { notice(`Could not undo: ${cleanError(e)}`, 'error'); }
 }
@@ -1151,6 +1208,22 @@ async function start() {
   });
   $('welcome-open').onclick = openFolder;
   $('send').onclick = sendMessage;
+  window.addEventListener('keydown', () => { lastUserKey = Date.now(); }, true);
+  window.addEventListener('focus', () => { refreshCleanTabs(); });
+  // The window is about to close: save what auto-save would have saved, and ask about the rest.
+  api.onClosing(async () => {
+    try {
+      await Promise.all([...agentEdits.values()]).catch(() => {});
+      const dirty = () => [...tabs.values()].filter((t) => isDirty(t) && !t.isNew && !agentIsWriting(t.path));
+      if (dirty().length && $('autosave-toggle').classList.contains('on')) { for (const t of dirty()) { try { await saveTab(t); } catch { /* asked about below */ } } }
+      const left = dirty();
+      if (left.length) {
+        const ok = await uiConfirm({ title: 'Close without saving?', body: [left.map((t) => t.path).slice(0, 6).join(', '), 'These files have changes that have not been saved.'], ok: 'Close anyway', cancel: 'Keep Spark open', danger: true });
+        if (!ok) return api.closeAnswer(false);
+      }
+      api.closeAnswer(true);
+    } catch { api.closeAnswer(true); }
+  });
   $('activity-toggle').onclick = () => window.__ui.toggleThoughts();
   $('plan-toggle').onclick = () => window.__ui.togglePlan();
   $('stop').onclick = () => api.agentStop();

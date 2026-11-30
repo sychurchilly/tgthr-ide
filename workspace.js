@@ -17,9 +17,13 @@ class Workspace {
   // Resolve a workspace-relative path, refusing anything that escapes the root.
   abs(rel = '') {
     const p = path.resolve(this.root, rel || '.');
-    const r = this.root.toLowerCase();
-    const q = p.toLowerCase();
-    if (q !== r && !q.startsWith(r + path.sep)) {
+    // Windows and macOS ignore case in names; Linux does not, so there the comparison must be exact.
+    const fold = (s) => (process.platform === 'linux' ? s : s.toLowerCase());
+    const r = fold(this.root);
+    const q = fold(p);
+    // A root such as D:\ or / already ends with the separator.
+    const prefix = r.endsWith(path.sep) ? r : r + path.sep;
+    if (q !== r && !q.startsWith(prefix)) {
       throw new Error(`Path is outside the workspace: ${rel}`);
     }
     return p;
@@ -47,7 +51,12 @@ class Workspace {
     const st = await fs.stat(p);
     if (st.isDirectory()) throw new Error(`${rel} is a folder, not a file`);
     if (st.size > MAX_FILE_BYTES) throw new Error(`${rel} is too large to open (${Math.round(st.size / 1024)} KB)`);
-    return fs.readFile(p, 'utf8');
+    // Only plain UTF-8 text is opened. Reading anything else as text and saving it again would
+    // silently damage it (images, or source files in an older encoding).
+    const buf = await fs.readFile(p);
+    if (buf.includes(0)) throw new Error(`${rel} is not a text file, so Spark cannot open or edit it.`);
+    try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf); }
+    catch { throw new Error(`${rel} is not saved as UTF-8 text, so Spark cannot edit it without damaging it. Convert it to UTF-8 first.`); }
   }
 
   async writeText(rel, content) {

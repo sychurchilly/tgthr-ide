@@ -35,6 +35,8 @@ for (const name of ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'exec', 'e
         args[1] = [...args[1].slice(0, at), SELF, ...args[1].slice(at)];
       }
     }
+    // A caller may pass undefined where the options go; treat that as no options given.
+    while (args.length > 1 && args[args.length - 1] === undefined) args.pop();
     let at = args.findIndex((a, i) => i > 0 && isOptions(a));
     if (at < 0) {
       // No options were given: add them before a callback if there is one, otherwise at the end.

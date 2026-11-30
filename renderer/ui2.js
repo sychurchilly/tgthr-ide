@@ -320,7 +320,7 @@ async function renderModelPanel() {
     pop.append(row);
   }
   if (!Object.keys(snap.models).some((k) => k === 'orchestrator')) {
-    pop.append(el('div', 'msub mnote', Object.keys(snap.models).length ? 'Only local autocomplete runs on this computer. The assistant uses a cloud model; see Settings.' : 'No models run on this computer. The assistant uses a cloud model; see Settings.'));
+    pop.append(el('div', 'msub mnote', Object.keys(snap.models).length ? 'Only local autocomplete runs on this computer. The assistant uses your AI account or an API key; see Settings.' : 'No models run on this computer. The assistant uses your AI account or an API key; see Settings.'));
   }
 }
 async function toggleModelPanel(show) {

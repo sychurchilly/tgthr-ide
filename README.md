@@ -60,3 +60,14 @@ No licence has been chosen yet. Until one is added, the code is published for re
 ## Installed agents
 
 Spark can hand a request to the coding agent for a plan you already pay for: Claude, ChatGPT / Codex or Kimi. Pick one from the model menu in the message box. Spark starts the program you installed, talks to it with the [Agent Client Protocol](https://agentclientprotocol.com), and shows its messages, edits and permission requests. The agent uses your own account and plan; Spark never sees or stores your login. Changes it makes can be reviewed, kept or undone like any other.
+
+## Opening Spark on macOS and Linux
+
+The builds are not signed yet, so each system asks before running them the first time.
+
+- **macOS:** open the disk image and drag Spark to Applications. The first time, macOS will refuse to open it. Go to System Settings > Privacy & Security, scroll to the message about Spark, and choose Open Anyway.
+- **Linux:** make the AppImage runnable (`chmod +x Spark-*.AppImage`). It needs `libfuse2`, and `curl` for downloads. On Ubuntu 24.04 and later, start it with `--no-sandbox` if it stops with a sandbox error.
+
+## Tests
+
+`npm test` runs the regression checks in `tests/`. They cover change tracking and undo with a stand-in agent, so they need no account.

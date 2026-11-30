@@ -416,9 +416,9 @@ async function submitInline() {
   if (res.ok) {
     const final = stripFence(res.text || '').replace(/\s+$/, '');
     if (final && final !== mine.original) {
-      editor.pushUndoStop();
-      editor.executeEdits('spark-inline-edit', [{ range, text: final }]);
-      editor.pushUndoStop();
+      model.pushStackElement();
+      model.pushEditOperations([], [{ range, text: final }], () => null);
+      model.pushStackElement();
     }
   } else if (!res.cancelled) {
     notice(res.error || 'The inline edit failed.', 'error');
@@ -477,6 +477,9 @@ async function loadPreview() {
   msg.hidden = true;
   frame.hidden = false;
   pv.isFile = r.isFile;
+  // A page opened from the project folder is kept separate from Spark's own window. A local web
+  // server keeps its own storage and cookies, which is safe because it is a different site.
+  frame.setAttribute('sandbox', r.isFile ? 'allow-scripts allow-forms allow-modals' : 'allow-scripts allow-same-origin allow-forms allow-modals');
   frame.src = r.src;
 }
 
@@ -705,6 +708,7 @@ async function refreshContext() {
 }
 async function compactNow() {
   if (busy) return notice('Wait for the assistant to finish, then compact.');
+  if (String(effectiveMode()).startsWith('agent:')) return notice('Compact is not needed with a subscription plan: it manages its own memory.');
   const btn = $('compact');
   btn.disabled = true;
   btn.textContent = 'Compacting…';

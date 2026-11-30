@@ -82,7 +82,7 @@ async function download(asset, dir, onProgress, signal) {
     clearInterval(timer);
     signal?.removeEventListener('abort', onAbort);
     if (signal?.aborted) throw new Error('The download was cancelled. It will pick up where it left off next time.');
-    if (code !== 0) throw new Error(`The download failed: ${errText.trim().slice(0, 200) || `curl exited with code ${code}`}`);
+    if (code !== 0) throw new Error(/ENOENT/.test(errText) ? 'The download needs a program called curl, which is not installed on this computer. Install curl, or download the update from the release page.' : `The download failed: ${errText.trim().slice(0, 200) || `curl exited with code ${code}`}`);
   }
   onProgress(sizeOf(part), asset.bytes);
   if (!(await verify(part))) {
@@ -99,7 +99,14 @@ async function download(asset, dir, onProgress, signal) {
 async function install(file, { shell, appImagePath } = {}) {
   if (process.platform === 'win32') {
     // Silent install over the current copy, then start Spark again.
-    spawn(file, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+    // Wait to see that the installer really started before telling the app to close: if Windows or
+    // an antivirus program blocks it, the app must stay open and say so.
+    await new Promise((resolve, reject) => {
+      let child;
+      try { child = spawn(file, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }); } catch (e) { return reject(new Error(`Windows did not allow the installer to run (${e.message}).`)); }
+      child.once('error', (e) => reject(new Error(`Windows did not allow the installer to run (${e.message}). Download it from the release page instead.`)));
+      child.once('spawn', () => { child.unref(); resolve(); });
+    });
     return { next: 'quit' };
   }
   if (process.platform === 'linux' && appImagePath) {

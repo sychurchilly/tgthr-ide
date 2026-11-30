@@ -438,7 +438,7 @@ class Agent {
       for (const entry of state.pending) {
         // Entries with "proposed" come from the older staged-edit format and were never written to disk.
         if (Array.isArray(entry) && typeof entry[0] === 'string' && entry[1] && !('proposed' in entry[1])) {
-          this.pending.set(entry[0], { original: entry[1].original ?? null });
+          this.pending.set(entry[0], { original: entry[1].original ?? null, ...(typeof entry[1].last === 'string' ? { last: entry[1].last } : {}) });
         }
       }
     }
@@ -446,13 +446,15 @@ class Agent {
 
   // A turn that was stopped or interrupted can end with a tool call that has no result,
   // which the models cannot continue from. Remove that unfinished tail.
+  // After a stop or an error the history can end with a tool request that was never fully answered,
+  // which model services reject. Remove just that; the user's request and the finished work stay.
   dropUnfinishedTurn() {
-    for (;;) {
-      const last = this.messages[this.messages.length - 1];
-      if (!last || last.role === 'system') return;
-      if (last.role === 'assistant' && !last.tool_calls) return;
-      this.messages.pop();
-    }
+    const m = this.messages;
+    let i = m.length - 1;
+    let results = 0;
+    while (i > 0 && m[i].role === 'tool') { results++; i--; }
+    const last = m[i];
+    if (last && last.role === 'assistant' && last.tool_calls && last.tool_calls.length > results) m.length = i; // some calls had no result
   }
 
   // ----- pending changes -----
@@ -477,18 +479,38 @@ class Agent {
     this.emit({ type: 'changes', files: this.listChanges() });
     return true;
   }
+  // A tracked file was renamed or deleted by the user: keep the record pointing at the right place.
+  pathMoved(from, to) {
+    for (const [p, c] of [...this.pending.entries()]) {
+      if (p === from || p.startsWith(`${from}/`)) { this.pending.delete(p); this.pending.set(to + p.slice(from.length), c); }
+    }
+    for (const cp of this.checkpoints) for (const p of Object.keys(cp.files)) {
+      if (p === from || p.startsWith(`${from}/`)) { cp.files[to + p.slice(from.length)] = cp.files[p]; delete cp.files[p]; }
+    }
+    this.emit({ type: 'changes', files: this.listChanges() });
+  }
+  pathRemoved(rel) {
+    for (const p of [...this.pending.keys()]) if (p === rel || p.startsWith(`${rel}/`)) this.pending.delete(p);
+    this.emit({ type: 'changes', files: this.listChanges() });
+  }
   // Keep: stop tracking the change (the file stays as the agent left it).
   keepChange(rel) {
     if (rel) this.pending.delete(rel); else this.pending.clear();
     this.emit({ type: 'changes', files: this.listChanges() });
   }
   // Undo: put the file back to what it was, or delete it if the agent created it.
-  async undoChange(rel) {
+  async undoChange(rel, force = false) {
     const targets = rel ? [rel] : [...this.pending.keys()];
     const out = [];
     for (const p of targets) {
       const c = this.pending.get(p);
       if (!c) continue;
+      // If the file is no longer what the assistant left, undoing would also discard later changes: ask first.
+      if (!force && typeof c.last === 'string') {
+        let now = null;
+        try { now = (await this.ws.exists(p)) ? await this.ws.readText(p) : null; } catch { now = null; }
+        if (now !== null && now.replace(/\r\n/g, '\n') !== c.last.replace(/\r\n/g, '\n')) { out.push({ path: p, conflict: true }); continue; }
+      }
       if (c.original === null) { await this.ws.remove(p); out.push({ path: p, deleted: true }); }
       else { await this.ws.writeText(p, c.original); out.push({ path: p, deleted: false }); }
       this.pending.delete(p);
@@ -540,11 +562,13 @@ class Agent {
         if (gen !== this.gen) return;
         let after = null;
         try { after = (await this.ws.exists(rel)) ? await this.ws.readText(rel) : null; } catch { after = null; }
+        const tracked = this.pending.get(rel);
         // The file as it stood when this request began is in this request's checkpoint (empty if the agent created it).
         const cp = this.checkpoints[this.checkpoints.length - 1];
         const atStart = cp && typeof cp.files[rel] === 'string' ? cp.files[rel] : '';
         const before = shown.has(rel) ? shown.get(rel) : atStart;
         shown.set(rel, after === null ? '' : after);
+        if (tracked && after !== null) tracked.last = after;
         if (after === null || after.length > TYPE_LIMIT || before.length > TYPE_LIMIT) this.emit({ type: 'file_written', path: rel });
         else if (before !== after) this.emit({ type: 'file_written', path: rel, before, after });
       }).catch(() => {});
@@ -596,6 +620,7 @@ class Agent {
       if (firstInTurn) cp.files[key] = before;
     }
     await this.ws.writeText(key, next);
+    this.pending.get(key).last = next;
     if (this.pending.get(key).original === next) this.pending.delete(key);
     this.emit({ type: 'changes', files: this.listChanges() });
   }
@@ -982,7 +1007,14 @@ class Agent {
       }
       case 'write_file': {
         const key = this.ws.rel(this.ws.abs(args.path));
-        await this.writeChange(key, String(args.content ?? ''));
+        let content = String(args.content ?? '');
+        // Rewriting a file keeps the line endings it already had (models write plain line feeds).
+        if (await this.ws.exists(key)) {
+          let had = '';
+          try { had = await this.ws.readText(key); } catch { had = ''; }
+          if (had.includes('\r\n') && !content.includes('\r\n')) content = content.replace(/\n/g, '\r\n');
+        }
+        await this.writeChange(key, content);
         touched.add(key);
         return `Wrote ${key} (${String(args.content ?? '').split('\n').length} lines).`;
       }

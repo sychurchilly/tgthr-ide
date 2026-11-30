@@ -27,8 +27,12 @@ function signInQuietly(agent, onUpdate = () => {}) {
       api.signinStop().catch(() => {});
       resolve({ ok, problem });
     };
+    let checking = false;
     const check = async () => {
+      if (checking || over) return false; // never stack checks: each one starts the agent
+      checking = true;
       try { const st = await api.acpStatus(agent.id); if (st && st.signedIn) { finish(true); return true; } } catch { /* try again on the next round */ }
+      finally { checking = false; }
       return false;
     };
     signinSink = (e) => {
@@ -50,7 +54,7 @@ function signInQuietly(agent, onUpdate = () => {}) {
     signinCancel = () => finish(false, '');
     onUpdate({ text: `Opening ${agent.maker}'s sign-in page…`, url: '' });
     api.signinStart(agent.id, 120, 30).catch((e) => finish(false, String(e && e.message ? e.message : e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')));
-    poll = setInterval(check, 4000);
+    poll = setInterval(check, 5000);
     limit = setTimeout(() => finish(false, 'Sign-in timed out. Try again.'), 10 * 60 * 1000);
   });
 }

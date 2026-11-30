@@ -1,0 +1,181 @@
+// Regression checks from the pre-release audit. Run with: npm test
+// They use a stand-in agent (tests/mock-agent.js), so no account or internet is needed.
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const root = path.join(__dirname, '..');
+const acp = require(path.join(root, 'acp.js'));
+const { Agent } = require(path.join(root, 'agent.js'));
+const { Workspace } = require(path.join(root, 'workspace.js'));
+
+const results = [];
+const check = (name, ok, detail = '') => { results.push(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`); };
+const mock = path.join(__dirname, 'mock-agent.js');
+acp.AGENTS.kimi.needs = ['node'];
+acp.AGENTS.kimi.command = () => ({ cmd: 'node', args: [mock] });
+acp.configure({ agentsDir: path.join(os.tmpdir(), 'spark-no-agents'), runtime: process.execPath, npmCli: '' });
+
+const newAgent = (dir, allow = true) => {
+  const events = [];
+  const ws = new Workspace(dir);
+  const agent = new Agent(ws, { emit: (e) => events.push(e), approve: async () => allow, reviewBrief: async () => ({ ok: true, text: '' }) });
+  return { ws, agent, events };
+};
+const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
+
+(async () => {
+  // 1. A project with more than 800 files: files beyond the limit are not listed as the agent's.
+  {
+    const dir = tmp('big');
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'first line\n');
+    for (let d = 0; d < 12; d++) { fs.mkdirSync(path.join(dir, `d${d}`)); for (let i = 0; i < 100; i++) fs.writeFileSync(path.join(dir, `d${d}`, `f${i}.txt`), `file ${d}/${i}\n`); }
+    const { agent } = newAgent(dir);
+    process.env.MOCK_FILE = 'notes.txt';
+    acp.disposeAll();
+    await agent.sendExternal({ text: 'x', checkpointId: 1 }, acp.getAgent('kimi', dir, 't'));
+    const pending = agent.listChanges().map((c) => c.path);
+    check('1,200-file project: only the file the agent changed is listed', pending.length === 1 && pending[0] === 'notes.txt', `listed ${pending.length}`);
+    await agent.undoChange(null, true);
+    const left = fs.readdirSync(dir).length + fs.readdirSync(path.join(dir, 'd11')).length;
+    check('1,200-file project: Undo all deletes nothing', left === 13 + 100, `entries ${left}`);
+    acp.disposeAll();
+  }
+
+  // 2. An existing file inside a skipped folder (build/) is restored by Undo, not deleted.
+  {
+    const dir = tmp('skip');
+    fs.mkdirSync(path.join(dir, 'build'));
+    fs.writeFileSync(path.join(dir, 'build', 'notes.txt'), 'original text\n');
+    const { agent } = newAgent(dir);
+    process.env.MOCK_FILE = 'build/notes.txt';
+    acp.disposeAll();
+    await agent.sendExternal({ text: 'x', checkpointId: 1 }, acp.getAgent('kimi', dir, 't'));
+    const c = agent.listChanges();
+    check('file in build/: tracked as an edit, not a new file', c.length === 1 && c[0].isNew === false, JSON.stringify(c));
+    await agent.undoChange(null, true);
+    const f = path.join(dir, 'build', 'notes.txt');
+    check('file in build/: Undo restores it', fs.existsSync(f) && fs.readFileSync(f, 'utf8') === 'original text\n');
+    acp.disposeAll();
+    delete process.env.MOCK_FILE;
+  }
+
+  // 3. Stop pressed while the agent is still starting: the request never runs.
+  {
+    const dir = tmp('stop');
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'first line\n');
+    const { agent, events } = newAgent(dir);
+    acp.disposeAll();
+    process.env.MOCK_SLOW_START = '1500';
+    const run = agent.sendExternal({ text: 'x', checkpointId: 1 }, acp.getAgent('kimi', dir, 't'));
+    setTimeout(() => agent.stop(), 300);
+    await run;
+    const kinds = events.map((e) => e.type);
+    check('Stop during start-up: ends as stopped', kinds.includes('stopped') && !kinds.includes('done'), kinds.filter((k) => k !== 'changes').join(','));
+    check('Stop during start-up: the file was not touched', fs.readFileSync(path.join(dir, 'notes.txt'), 'utf8') === 'first line\n');
+    check('Stop during start-up: not left busy', agent.busy === false);
+    delete process.env.MOCK_SLOW_START;
+    acp.disposeAll();
+  }
+
+  // 4. A file the user saves during a request is not attributed to the agent.
+  {
+    const dir = tmp('user');
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'first line\n');
+    fs.writeFileSync(path.join(dir, 'mine.txt'), 'my text\n');
+    const { agent, ws } = newAgent(dir);
+    acp.disposeAll();
+    process.env.MOCK_PAUSE = '900';
+    const run = agent.sendExternal({ text: 'x', checkpointId: 1 }, acp.getAgent('kimi', dir, 't'));
+    setTimeout(async () => { await ws.writeText('mine.txt', 'my text, edited by me\n'); acp.userSaved(ws.root, 'mine.txt'); }, 500);
+    await run;
+    const pending = agent.listChanges().map((c) => c.path);
+    check('user saves a file mid-request: not listed as the agent\'s change', !pending.includes('mine.txt'), pending.join(','));
+    delete process.env.MOCK_PAUSE;
+    acp.disposeAll();
+  }
+
+  // 5. An unfinished install is not reported as installed.
+  {
+    const home = tmp('home');
+    acp.configure({ agentsDir: home, runtime: process.execPath, npmCli: '' });
+    const pkg = path.join(home, 'codex', 'node_modules', '@agentclientprotocol', 'codex-acp');
+    fs.mkdirSync(path.join(pkg, 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ bin: { 'codex-acp': 'dist/index.js' } }));
+    fs.writeFileSync(path.join(pkg, 'dist', 'index.js'), '');
+    fs.writeFileSync(path.join(home, 'codex', '.installing'), '1');
+    check('interrupted install: counted as missing', acp.missingAgents().includes('codex'));
+    fs.rmSync(path.join(home, 'codex', '.installing'));
+    check('finished install: counted as installed', !acp.missingAgents().includes('codex'));
+  }
+
+  // 6. Undo asks first when the file changed after the assistant's edit.
+  {
+    const dir = tmp('undo');
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+    const { agent } = newAgent(dir);
+    agent.startCheckpoint(1);
+    await agent.writeChange('a.txt', 'one\ntwo\n');
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\nmy own later edit\n');
+    const r1 = await agent.undoChange('a.txt');
+    check('Undo after a hand edit: reports a conflict instead of overwriting', r1.length === 1 && r1[0].conflict === true && fs.readFileSync(path.join(dir, 'a.txt'), 'utf8').includes('my own later edit'));
+    const r2 = await agent.undoChange('a.txt', true);
+    check('Undo confirmed: restores the original', r2.length === 1 && !r2[0].conflict && fs.readFileSync(path.join(dir, 'a.txt'), 'utf8') === 'one\n');
+  }
+
+  // 7. A stopped turn keeps the user's request in the history.
+  {
+    const { agent } = newAgent(tmp('hist'));
+    agent.messages.push({ role: 'user', content: 'do the thing' }, { role: 'assistant', content: '', tool_calls: [{ id: '1', type: 'function', function: { name: 'read_file', arguments: '{}' } }, { id: '2', type: 'function', function: { name: 'read_file', arguments: '{}' } }] }, { role: 'tool', tool_call_id: '1', content: 'x' });
+    agent.dropUnfinishedTurn();
+    const roles = agent.messages.map((m) => m.role).join(',');
+    check('stopped turn: dangling tool exchange removed, user request kept', roles === 'system,user', roles);
+    agent.messages.push({ role: 'assistant', content: '', tool_calls: [{ id: '3', type: 'function', function: { name: 'read_file', arguments: '{}' } }] }, { role: 'tool', tool_call_id: '3', content: 'y' });
+    agent.dropUnfinishedTurn();
+    check('step-limited turn: completed tool work kept', agent.messages.length === 4);
+  }
+
+  // 8. Files that are not UTF-8 text are refused rather than damaged.
+  {
+    const dir = tmp('enc');
+    const ws = new Workspace(dir);
+    fs.writeFileSync(path.join(dir, 'img.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 1, 2]));
+    fs.writeFileSync(path.join(dir, 'latin1.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])); // "café" in Windows-1252
+    fs.writeFileSync(path.join(dir, 'ok.txt'), 'café ✓\n');
+    const tryRead = async (f) => { try { await ws.readText(f); return 'opened'; } catch (e) { return e.message; } };
+    check('binary file: refused', /not a text file/.test(await tryRead('img.png')));
+    check('Windows-1252 file: refused with a clear reason', /not saved as UTF-8/.test(await tryRead('latin1.txt')));
+    check('UTF-8 file: opens', (await tryRead('ok.txt')) === 'opened');
+  }
+
+  // 9. A drive root works as a project, and paths outside are still refused.
+  {
+    const drive = path.parse(os.tmpdir()).root; // for example C:\
+    const ws = new Workspace(drive);
+    let inside = '';
+    try { inside = ws.abs('some folder/file.txt'); } catch (e) { inside = `threw ${e.message}`; }
+    check('drive root as project: a path inside resolves', inside.toLowerCase() === path.join(drive, 'some folder', 'file.txt').toLowerCase(), inside);
+    const ws2 = new Workspace(tmp('proj'));
+    let escaped = false;
+    try { ws2.abs('../elsewhere.txt'); escaped = true; } catch { /* refused */ }
+    check('path traversal: still refused', !escaped);
+  }
+
+  // 10. rename keeps the pending change pointing at the file.
+  {
+    const dir = tmp('ren');
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+    const { agent, ws } = newAgent(dir);
+    agent.startCheckpoint(1);
+    await agent.writeChange('a.txt', 'one\ntwo\n');
+    const to = await ws.rename('a.txt', 'b.txt');
+    agent.pathMoved('a.txt', to);
+    await agent.undoChange(null, true);
+    check('rename then Undo: the renamed file is restored, no stray copy', fs.readFileSync(path.join(dir, 'b.txt'), 'utf8') === 'one\n' && !fs.existsSync(path.join(dir, 'a.txt')));
+  }
+
+  console.log(results.join('\n'));
+  const failed = results.filter((r) => r.startsWith('FAIL')).length;
+  console.log(`\n${results.length - failed} passed, ${failed} failed`);
+  acp.disposeAll();
+  setTimeout(() => process.exit(failed ? 1 : 0), 400);
+})().catch((e) => { console.log(results.join('\n')); console.error('TEST RUN FAILED', e); process.exit(2); });
