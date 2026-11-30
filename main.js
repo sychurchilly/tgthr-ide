@@ -636,6 +636,7 @@ function registerIpc() {
   ipcMain.handle('acp:remove', (_e, id) => { acp.removeAgent(String(id)); return acp.listAgents(); });
   // Checks and sign-ins run in a scratch folder, never in the user's project.
   ipcMain.handle('acp:status', (_e, id) => acp.accountStatus(String(id), agentScratch(), app.getVersion()));
+  ipcMain.handle('acp:signOut', async (_e, id) => { await acp.signOut(String(id), agentScratch(), app.getVersion()); acp.disposeAll(); return acp.accountStatus(String(id), agentScratch(), app.getVersion()); });
   ipcMain.handle('acp:signIn', async (_e, id) => {
     const r = await acp.signIn(String(id), agentScratch(), app.getVersion());
     if (win && !win.isDestroyed()) { win.show(); win.focus(); }

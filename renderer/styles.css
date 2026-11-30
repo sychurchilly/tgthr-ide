@@ -937,3 +937,6 @@ body.setup-window #wizard-box:not(.wsplit) .wprogress { margin-top: 22px; }
 /* model menu: plan status */
 .mm-detail.ok { color: var(--green); }
 .mm-detail.link { color: var(--accent); font-weight: 500; }
+
+/* accounts: the signed-in account is shown plainly */
+.acct-who { color: var(--text); }

@@ -5,7 +5,7 @@
 // The agent signs in with the user's own account through its own tool. Spark never sees, stores or
 // passes on a login: it only starts the program the user installed and shows what it does.
 
-const { spawn, execFileSync } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 const fsp = require('fs/promises');
 const path = require('path');
 
@@ -542,8 +542,58 @@ function removeAgent(id) {
   return true;
 }
 
-// ----- accounts: is the agent signed in, and starting its own sign-in -----
 const INIT = (version) => ({ protocolVersion: 1, clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false }, clientInfo: { name: 'spark', title: 'Spark', version } });
+
+// ----- which account, and signing out -----
+// Run one of an agent's own commands (through Spark's launcher for it) and return what it prints.
+function runCli(cli, args, timeoutMs = 20000) {
+  return new Promise((resolve) => {
+    const win = process.platform === 'win32';
+    const launcher = path.join(launcherDir(), win ? `${cli}.cmd` : cli);
+    const file = require('fs').existsSync(launcher) ? launcher : which(cli);
+    if (!file) return resolve({ ok: false, out: '' });
+    const done = (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout || ''}${stderr || ''}` });
+    if (win) execFile('cmd.exe', ['/d', '/c', file, ...args], { windowsHide: true, timeout: timeoutMs }, done);
+    else execFile(file, args, { timeout: timeoutMs }, done);
+  });
+}
+
+// Who is signed in, as far as the agent's own status command says. Spark reads only what the
+// tool chooses to print; it never opens the tool's stored login.
+async function accountInfo(id) {
+  if (id === 'claude') {
+    const r = await runCli('claude', ['auth', 'status']);
+    try {
+      const j = JSON.parse(r.out.slice(r.out.indexOf('{'), r.out.lastIndexOf('}') + 1));
+      if (!j.loggedIn) return null;
+      const plan = j.subscriptionType ? `${String(j.subscriptionType)[0].toUpperCase()}${String(j.subscriptionType).slice(1)} plan` : '';
+      return { name: String(j.email || ''), detail: [j.orgName, plan].filter(Boolean).join(' · ') };
+    } catch { return null; }
+  }
+  if (id === 'codex') {
+    const r = await runCli('codex', ['login', 'status']);
+    const line = r.out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0] || '';
+    return /logged in/i.test(line) ? { name: '', detail: line.replace(/^Logged in using /i, 'Signed in with ') } : null;
+  }
+  return null; // Kimi does not say which account is signed in
+}
+
+// Sign an agent out with its own command. This is the tool's stored login, shared with that tool
+// when it is used outside Spark.
+async function signOut(id, cwd, version) {
+  if (id === 'claude') { await runCli('claude', ['auth', 'logout']); return true; }
+  if (id === 'codex') { await runCli('codex', ['logout']); return true; }
+  // Others: ask over the protocol.
+  const a = new AcpAgent(id, cwd, version);
+  try {
+    a.start();
+    await a.request('initialize', INIT(version), 120000);
+    await a.request('logout', {}, 30000);
+    return true;
+  } finally { a.dispose(); }
+}
+
+// ----- accounts: is the agent signed in, and starting its own sign-in -----
 // A sign-in the agent can carry out itself (it opens the browser), as opposed to an API key or a terminal step.
 const ownSignIn = (methods) => (methods || []).find((m) => m && m.type !== 'terminal' && !/api.?key|gateway|custom/i.test(`${m.id} ${m.name || ''}`)) || null;
 
@@ -563,7 +613,8 @@ async function accountStatus(id, cwd, version) {
       if (err.code === -32000 || AUTH_NEEDED.test(String(err.message))) signedIn = false;
       else { signedIn = false; problem = String(err.message || err).slice(0, 200); }
     }
-    return { id, installed: true, signedIn, problem, signInHere: !!ownSignIn(methods) };
+    const account = signedIn ? await accountInfo(id).catch(() => null) : null;
+    return { id, installed: true, signedIn, problem, signInHere: !!ownSignIn(methods), account };
   } catch (err) {
     return { id, installed: true, signedIn: false, problem: String(err.message || err).slice(0, 200), signInHere: false };
   } finally { a.dispose(); }
@@ -598,4 +649,4 @@ function getAgent(id, root, clientVersion) {
 }
 function disposeAll() { for (const a of running.values()) a.dispose(); running.clear(); }
 
-module.exports = { AGENTS, configure, listAgents, getAgent, disposeAll, accountStatus, signIn, installAgent, removeAgent, launcherDir, missingAgents, installMissing, removeRetired, writeLaunchers };
+module.exports = { AGENTS, configure, listAgents, getAgent, disposeAll, accountStatus, signIn, installAgent, removeAgent, launcherDir, missingAgents, installMissing, removeRetired, writeLaunchers, accountInfo, signOut };

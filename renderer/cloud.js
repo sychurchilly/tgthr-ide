@@ -156,6 +156,7 @@ async function linkAgent(a, redraw = () => {}) {
       problem = out.problem;
     }
     set(ok ? { signedIn: true } : { signedIn: false, problem });
+    if (ok) { try { set(await api.acpStatus(a.id)); } catch { /* the row still says Signed in */ } }
     if (ok && window.SETUP_WINDOW) rememberAgentMode(`agent:${a.id}`); // start the editor on the account just linked
     return ok;
   } catch (e) {
@@ -197,7 +198,10 @@ function renderAccounts(box, bare = false) {
               : st.signedIn === false ? ['Not signed in', ''] : ['', ''];
       head.append(el('span', 'acct-name', a.name), el('span', `acct-state ${state[1]}`, state[0]));
       const what = a.plan.includes(a.maker) ? a.plan : `${a.plan} · ${a.maker}`;
-      text.append(head, el('div', 'shint', st.problem ? st.problem : what));
+      // Signed in: say which account, so a wrong one is noticed straight away.
+      const acct = st.signedIn && st.account ? [st.account.name, st.account.detail].filter(Boolean).join(' · ') : '';
+      const line = el('div', `shint${acct ? ' acct-who' : ''}`, st.problem ? st.problem : acct ? acct : what);
+      text.append(head, line);
       const actions = el('div', 'acct-actions');
       const btn = (label, cls, fn) => { const b = el('button', cls, label); b.onclick = () => fn().catch((e) => { accountState[a.id] = { ...(accountState[a.id] || {}), working: '', problem: cleanError(e) }; draw(); }); actions.append(b); return b; };
       if (st.signing) {
@@ -208,7 +212,16 @@ function renderAccounts(box, bare = false) {
         // what is happening shows in the status text
       } else if (a.installed && st.signedIn) {
         if (!window.SETUP_WINDOW) btn('Use', 'ghost', async () => { closeSettings(); await useAgent(a); });
-        if (!window.SETUP_WINDOW) btn('Check again', 'ghost', () => check(a, true));
+        btn('Sign out', 'ghost', async () => {
+          const shared = a.id === 'claude' ? 'Claude Code' : a.id === 'codex' ? 'Codex' : `${a.name}'s own app`;
+          const who = st.account && st.account.name ? ` (${st.account.name})` : '';
+          if (!(await uiConfirm({ title: `Sign out of ${a.name}?`, body: [`This signs out the ${a.maker} account${who} on this computer.`, `The login is shared with ${shared}, so that is signed out too. You can sign in again with a different account.`], ok: 'Sign out', danger: true }))) return;
+          accountState[a.id] = { working: 'Signing out…' };
+          draw();
+          accountState[a.id] = await api.acpSignOut(a.id);
+          if (typeof syncMode === 'function') syncMode();
+          draw();
+        });
       } else {
         btn('Sign in', 'outline', () => signInTo(a));
         if (a.installed && !window.SETUP_WINDOW) btn('Check again', 'ghost', () => check(a, true));
