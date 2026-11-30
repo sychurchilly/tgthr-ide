@@ -1,6 +1,6 @@
 {
   "name": "spark-ide",
-  "version": "0.17.2",
+  "version": "0.17.3",
   "description": "A minimal code editor with an AI assistant that runs on your own computer or with a cloud model",
   "main": "main.js",
   "private": true,
@@ -57,7 +57,8 @@
       "!node_modules/monaco-editor/esm/**",
       "!node_modules/monaco-editor/min-maps/**",
       "!**/*.map",
-      "scripts/install-agents.js"
+      "scripts/install-agents.js",
+      "scripts/quiet.js"
     ],
     "extraResources": [
       {

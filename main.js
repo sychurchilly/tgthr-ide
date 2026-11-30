@@ -1051,6 +1051,7 @@ if (!app.requestSingleInstanceLock()) {
     setRoot(start && fs.existsSync(start) ? start : defaultProjectDir());
     acp.configure({ agentsDir: userDir('agents'), runtime: process.execPath, npmCli: path.join(__dirname, 'node_modules', 'npm', 'bin', 'npm-cli.js') });
     acp.removeRetired();
+    try { if (!acp.missingAgents().length || fs.existsSync(acp.launcherDir())) acp.writeLaunchers(); } catch { /* rewritten on the next install */ } // keep the launchers pointing at this copy of Spark
     registerIpc();
     if (getSettings().setupDone) startMain(); else createSetupWindow();
     sensors = new Sensors((snapshot) => toWindow('sensors', snapshot));

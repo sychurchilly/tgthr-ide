@@ -12,6 +12,8 @@ const path = require('path');
 // Where Spark keeps the agents it installs, and what it runs them with. Spark's own program can act
 // as the JavaScript runtime, so nothing else (Node.js, npm) has to be on the computer.
 const home = { dir: '', runtime: process.execPath, npmCli: '' };
+// Every agent script is started through this, so no program it launches ever shows a window.
+const QUIET = path.join(__dirname, 'scripts', 'quiet.js');
 function configure({ agentsDir, runtime, npmCli }) { home.dir = agentsDir; if (runtime) home.runtime = runtime; home.npmCli = npmCli || ''; }
 
 // Each agent: the official package Spark installs, the program inside it that speaks the protocol,
@@ -86,7 +88,7 @@ const localEntry = (id) => (home.dir && AGENTS[id] ? binOf(agentDir(id), AGENTS[
 function resolveAgent(id) {
   const spec = AGENTS[id];
   const script = localEntry(id);
-  if (script) return { cmd: home.runtime, args: [script, ...spec.args], env: { ELECTRON_RUN_AS_NODE: '1' }, shell: false };
+  if (script) return { cmd: home.runtime, args: [QUIET, script, ...spec.args], env: { ELECTRON_RUN_AS_NODE: '1' }, shell: false };
   const paths = {};
   for (const n of spec.needs) {
     paths[n] = which(n);
@@ -459,8 +461,8 @@ function writeLaunchers() {
     if (!target) return;
     const file = path.join(bin, win ? `${name}.cmd` : name);
     const body = win
-      ? (viaRuntime ? `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${home.runtime}" "${target}" %*\r\n` : `@echo off\r\n"${target}" %*\r\n`)
-      : (viaRuntime ? `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec "${home.runtime}" "${target}" "$@"\n` : `#!/bin/sh\nexec "${target}" "$@"\n`);
+      ? (viaRuntime ? `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${home.runtime}" "${QUIET}" "${target}" %*\r\n` : `@echo off\r\n"${target}" %*\r\n`)
+      : (viaRuntime ? `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec "${home.runtime}" "${QUIET}" "${target}" "$@"\n` : `#!/bin/sh\nexec "${target}" "$@"\n`);
     fsx.writeFileSync(file, body);
     if (!win) fsx.chmodSync(file, 0o755);
   };
@@ -488,7 +490,7 @@ function installAgent(id, onProgress = () => {}) {
   const dir = agentDir(id);
   fsx.mkdirSync(dir, { recursive: true });
   const job = new Promise((resolve, reject) => {
-    const child = spawn(home.runtime, [home.npmCli, 'install', '--prefix', dir, '--no-audit', '--no-fund', '--loglevel=error', ...spec.packages], {
+    const child = spawn(home.runtime, [QUIET, home.npmCli, 'install', '--prefix', dir, '--no-audit', '--no-fund', '--loglevel=error', ...spec.packages], {
       cwd: dir, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', npm_config_update_notifier: 'false' },
     });
