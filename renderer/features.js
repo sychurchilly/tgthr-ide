@@ -879,7 +879,7 @@ function planFromBrief(text) {
 // Move the plan forward when the coder does something a later step describes. This is a best
 // guess from the file or command involved: the coder does not report which step it is on.
 function planAdvance(e) {
-  if (!plan) return;
+  if (!plan || plan.own) return; // an agent's own plan is updated by the agent
   const from = plan.steps.findIndex((s) => s.state !== 'done');
   if (from < 0) return;
   let hit = -1;
@@ -1095,6 +1095,12 @@ function activityEvent(e) {
   else if (e.type === 'brief') setActivity('Coder is starting…');
   if (e.type === 'speed') showSpeed(e);
   if (e.type === 'brief') { plan = planFromBrief(e.text); paintActivity(); }
+  if (e.type === 'plan') {
+    // An installed agent reports its own plan and keeps it up to date.
+    const state = { completed: 'done', in_progress: 'doing' };
+    plan = e.entries && e.entries.length ? { steps: e.entries.map((s) => ({ text: s.text, state: state[s.status] || 'todo' })), own: true } : null;
+    paintActivity();
+  }
   if ((e.type === 'tool' && e.phase === 'end' && e.ok !== false) || (e.type === 'cmd' && e.phase === 'end')) planAdvance(e);
   thoughtEvent(e);
   if (e.type === 'token' && e.kind === 'reasoning') return setActivity('Thinking');

@@ -502,6 +502,68 @@ class Agent {
     if (await this.ws.exists(key)) return { key, text: await this.ws.readText(key), exists: true };
     return { key, text: '', exists: false };
   }
+  // Remember what a file held before something outside this class changes it (an installed agent
+  // edits files itself). known: the earlier text if the agent reported it; otherwise read from disk.
+  async snapshot(rel, known) {
+    const key = this.ws.rel(this.ws.abs(rel));
+    const cp = this.checkpoints[this.checkpoints.length - 1];
+    const firstInTurn = cp && !(key in cp.files);
+    if (this.pending.has(key) && !firstInTurn) return key;
+    const before = known !== undefined ? known : ((await this.ws.exists(key)) ? await this.ws.readText(key) : null);
+    if (!this.pending.has(key)) this.pending.set(key, { original: before });
+    if (firstInTurn) cp.files[key] = before;
+    return key;
+  }
+
+  // One request carried out by an installed agent (Claude Code, Codex, Gemini CLI and so on).
+  // The agent does the work with its own tools; this keeps Spark's chat, undo and checkpoints in step.
+  async sendExternal({ text, activeFile, selection, checkpointId }, external) {
+    if (this.busy) return;
+    this.busy = true;
+    const gen = this.gen;
+    const startedAt = Date.now();
+    this.abort = new AbortController();
+    const signal = this.abort.signal;
+    this.startCheckpoint(checkpointId ?? Date.now());
+    let prompt = String(text || '');
+    if (activeFile) prompt += `\n\n[Open in the editor: ${activeFile}]`;
+    if (selection) prompt += `\n[Selected text]\n${String(selection).slice(0, 4000)}`;
+    let reply = '';
+    const touched = new Set();
+    try {
+      const stop = await external.prompt(prompt, {
+        signal,
+        emit: (e) => { if (gen !== this.gen) return; if (e.type === 'token' && e.kind === 'content') reply += e.text; this.emit(e); },
+        approve: (what) => this.approve(what),
+        beforeChange: async (rel, known) => { try { await this.snapshot(rel, known); } catch { /* outside the project: not tracked */ } },
+        changed: (rel) => { touched.add(rel); if (gen === this.gen) this.emit({ type: 'changes', files: this.listChanges() }); },
+      });
+      if (gen !== this.gen) return;
+      this.emit({ type: 'message_end', agent: 'coder' });
+      // Drop entries for files that ended up exactly as they started.
+      for (const [p, c] of [...this.pending.entries()]) {
+        const now = (await this.ws.exists(p)) ? await this.ws.readText(p) : null;
+        if (now === c.original) this.pending.delete(p);
+      }
+      this.emit({ type: 'changes', files: this.listChanges() });
+      this.turns.push({ user: text, reply: reply.slice(0, 4000) });
+      if (this.turns.length > 12) this.turns.shift();
+      if (signal.aborted || stop === 'cancelled') this.emit({ type: 'stopped' });
+      else {
+        if (stop === 'refusal') this.emit({ type: 'notice', text: 'The agent declined this request.' });
+        else if (stop === 'max_tokens' || stop === 'max_turn_requests') this.emit({ type: 'notice', text: 'The agent stopped because it reached its limit for one request. Send another message to continue.' });
+        this.emit({ type: 'done', ms: Date.now() - startedAt });
+      }
+    } catch (err) {
+      if (gen !== this.gen) return;
+      this.emit({ type: 'changes', files: this.listChanges() });
+      if (signal.aborted) this.emit({ type: 'stopped' });
+      else this.emit({ type: 'error', message: String(err && err.message ? err.message : err) });
+    } finally {
+      if (gen === this.gen) this.busy = false;
+    }
+  }
+
   // Write a file to disk, remembering its original content the first time.
   async writeChange(key, next) {
     const cp = this.checkpoints[this.checkpoints.length - 1];

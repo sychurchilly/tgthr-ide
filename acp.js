@@ -1,0 +1,408 @@
+// Installed agents: run a vendor's own coding agent (Claude Code, Codex, Gemini CLI, Kimi, Qwen Code)
+// as a background process and talk to it with the Agent Client Protocol (JSON-RPC, one message per
+// line, over the process's input and output).
+//
+// The agent signs in with the user's own account through its own tool. Spark never sees, stores or
+// passes on a login: it only starts the program the user installed and shows what it does.
+
+const { spawn, execFileSync } = require('child_process');
+const fsp = require('fs/promises');
+const path = require('path');
+
+const AGENTS = {
+  claude: {
+    name: 'Claude Code', maker: 'Anthropic',
+    needs: ['claude', 'npx'],
+    command: (found) => ({ cmd: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'], env: { CLAUDE_CODE_EXECUTABLE: found.claude } }),
+    install: 'npm install -g @anthropic-ai/claude-code',
+    login: 'claude',
+    loginHint: 'Run "claude" in the terminal and sign in with your Claude account, then send your message again.',
+    sendsTo: 'Anthropic',
+  },
+  codex: {
+    name: 'Codex', maker: 'OpenAI',
+    needs: ['npx'],
+    command: () => ({ cmd: 'npx', args: ['-y', '@agentclientprotocol/codex-acp'] }),
+    install: 'Codex is fetched automatically the first time. It needs Node.js: https://nodejs.org',
+    login: 'npx -y @openai/codex login',
+    loginHint: 'Run "npx -y @openai/codex login" in the terminal and sign in with ChatGPT, then send your message again.',
+    sendsTo: 'OpenAI',
+  },
+  gemini: {
+    name: 'Gemini CLI', maker: 'Google',
+    needs: ['gemini'],
+    command: () => ({ cmd: 'gemini', args: ['--acp'] }),
+    install: 'npm install -g @google/gemini-cli',
+    login: 'gemini',
+    loginHint: 'Run "gemini" in the terminal and sign in with your Google account, then send your message again.',
+    sendsTo: 'Google',
+  },
+  kimi: {
+    name: 'Kimi Code', maker: 'Moonshot AI',
+    needs: ['kimi'],
+    command: () => ({ cmd: 'kimi', args: ['acp'] }),
+    install: 'See the install steps at https://www.kimi.com/code/docs/en/',
+    login: 'kimi',
+    loginHint: 'Run "kimi" in the terminal and use /login, then send your message again.',
+    sendsTo: 'Moonshot AI',
+  },
+  qwen: {
+    name: 'Qwen Code', maker: 'Alibaba',
+    needs: ['qwen'],
+    command: () => ({ cmd: 'qwen', args: ['--acp'] }),
+    install: 'npm install -g @qwen-code/qwen-code',
+    login: 'qwen',
+    loginHint: 'Run "qwen" in the terminal and use /auth to sign in, then send your message again.',
+    sendsTo: 'Alibaba',
+  },
+};
+
+// ----- finding the programs -----
+const found = new Map(); // program -> { at, path }
+function which(program) {
+  const hit = found.get(program);
+  if (hit && Date.now() - hit.at < 20000) return hit.path;
+  let p = '';
+  try {
+    const out = execFileSync(process.platform === 'win32' ? 'where' : 'which', [program], { encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const lines = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    // On Windows prefer something that can actually be started (.exe or .cmd) over a bare shell script.
+    p = lines.find((l) => /\.(exe|cmd|bat)$/i.test(l)) || lines[0] || '';
+  } catch { p = ''; }
+  found.set(program, { at: Date.now(), path: p });
+  return p;
+}
+
+function listAgents() {
+  return Object.entries(AGENTS).map(([id, a]) => {
+    const missing = a.needs.filter((n) => !which(n));
+    return { id, name: a.name, maker: a.maker, installed: missing.length === 0, missing, install: a.install, login: a.login, sendsTo: a.sendsTo };
+  });
+}
+
+// ----- a record of the project's text files at the start of a request -----
+// Agents often change files by running a command rather than with an edit tool. Comparing against
+// this record afterwards finds those changes, so they can be shown and undone like any other.
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'release', 'out', 'target', '.venv', 'venv', '__pycache__', '.next', '.cache']);
+const BASE_MAX_FILES = 800;
+const BASE_MAX_FILE = 256 * 1024;
+const BASE_MAX_TOTAL = 24 * 1024 * 1024;
+
+async function takeBaseline(root) {
+  const files = new Map(); // rel -> { mtime, size, text } (text is null when not kept)
+  let total = 0;
+  const walk = async (dir, rel) => {
+    let items;
+    try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const it of items) {
+      if (files.size >= BASE_MAX_FILES) return;
+      const r = rel ? `${rel}/${it.name}` : it.name;
+      const abs = path.join(dir, it.name);
+      if (it.isDirectory()) { if (!SKIP_DIRS.has(it.name)) await walk(abs, r); continue; }
+      if (!it.isFile()) continue;
+      let st;
+      try { st = await fsp.stat(abs); } catch { continue; }
+      let text = null;
+      if (st.size <= BASE_MAX_FILE && total + st.size <= BASE_MAX_TOTAL) {
+        try { const b = await fsp.readFile(abs); if (!b.includes(0)) { text = b.toString('utf8'); total += st.size; } } catch { /* unreadable: not kept */ }
+      }
+      files.set(r, { mtime: st.mtimeMs, size: st.size, text });
+    }
+  };
+  await walk(root, '');
+  return files;
+}
+
+// ----- one running agent -----
+const KIND_TOOL = { read: 'read_file', edit: 'edit_file', delete: 'edit_file', move: 'edit_file', search: 'search', execute: 'run_command' };
+const AUTH_NEEDED = /auth|log ?in|sign ?in|credential|unauthori[sz]ed|api key/i;
+
+class AcpAgent {
+  constructor(id, root, clientVersion) {
+    this.id = id;
+    this.spec = AGENTS[id];
+    this.root = root;
+    this.clientVersion = clientVersion;
+    this.child = null;
+    this.buf = '';
+    this.nextId = 1;
+    this.waiting = new Map(); // request id -> { resolve, reject }
+    this.sessionId = null;
+    this.turn = null;         // the handlers for the request in progress
+    this.tools = new Map();   // toolCallId -> { name, args, kind, done }
+    this.stderr = '';
+    this.work = Promise.resolve(); // keeps incoming messages in order while file snapshots are taken
+    this.baseline = null;          // the project's files as they were when this request started
+  }
+
+  start() {
+    const paths = {};
+    for (const n of this.spec.needs) {
+      paths[n] = which(n);
+      if (!paths[n]) throw new Error(`${this.spec.name} needs "${n}", which was not found on this computer.`);
+    }
+    const c = this.spec.command(paths);
+    this.child = spawn(c.cmd, c.args, {
+      cwd: this.root,
+      env: { ...process.env, ...(c.env || {}) },
+      shell: process.platform === 'win32', // npm tools are .cmd files on Windows
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    this.child.stdout.setEncoding('utf8');
+    this.child.stdout.on('data', (d) => this.onData(d));
+    this.child.stderr.on('data', (d) => { this.stderr = (this.stderr + d).slice(-4000); });
+    const gone = (why) => {
+      const err = new Error(`${this.spec.name} stopped${why ? `: ${why}` : ''}.${this.stderr.trim() ? ` ${this.stderr.trim().split(/\r?\n/).slice(-3).join(' ')}` : ''}`);
+      for (const w of this.waiting.values()) w.reject(err);
+      this.waiting.clear();
+      this.child = null;
+      this.sessionId = null;
+    };
+    this.child.once('exit', (code) => gone(code ? `exit code ${code}` : ''));
+    this.child.once('error', (e) => gone(e.message));
+  }
+
+  get alive() { return !!this.child; }
+
+  write(msg) {
+    if (!this.child) throw new Error(`${this.spec.name} is not running.`);
+    this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
+  }
+  request(method, params, timeoutMs = 0) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      let timer = null;
+      const done = (fn) => (v) => { clearTimeout(timer); this.waiting.delete(id); fn(v); };
+      this.waiting.set(id, { resolve: done(resolve), reject: done(reject) });
+      if (timeoutMs) timer = setTimeout(() => done(reject)(new Error(`${this.spec.name} did not answer in time.`)), timeoutMs);
+      try { this.write({ id, method, params }); } catch (e) { done(reject)(e); }
+    });
+  }
+  notify(method, params) { try { this.write({ method, params }); } catch { /* it has gone */ } }
+
+  onData(chunk) {
+    this.buf += chunk;
+    let nl;
+    while ((nl = this.buf.indexOf('\n')) >= 0) {
+      const line = this.buf.slice(0, nl).trim();
+      this.buf = this.buf.slice(nl + 1);
+      if (!line || line[0] !== '{') continue; // some tools print a banner before speaking the protocol
+      let msg;
+      try { msg = JSON.parse(line); } catch { continue; }
+      if (msg.method === undefined) {
+        const w = this.waiting.get(msg.id);
+        if (!w) continue;
+        if (msg.error) { const e = new Error(msg.error.message || 'The agent reported an error.'); e.code = msg.error.code; e.data = msg.error.data; w.reject(e); }
+        else w.resolve(msg.result);
+        continue;
+      }
+      // Requests and notifications are handled one at a time, in the order they arrived.
+      this.work = this.work.then(() => this.onIncoming(msg)).catch(() => {});
+    }
+  }
+
+  async onIncoming(msg) {
+    const isRequest = msg.id !== undefined && msg.id !== null;
+    try {
+      let result = null;
+      if (msg.method === 'session/update') await this.onUpdate(msg.params && msg.params.update);
+      else if (msg.method === 'session/request_permission') result = await this.onPermission(msg.params || {});
+      else if (msg.method === 'fs/read_text_file') result = await this.readFile(msg.params || {});
+      else if (msg.method === 'fs/write_text_file') result = await this.writeFile(msg.params || {});
+      else if (isRequest) { this.write({ id: msg.id, error: { code: -32601, message: `Spark does not support ${msg.method}.` } }); return; }
+      if (isRequest) this.write({ id: msg.id, result: result || {} });
+    } catch (err) {
+      if (isRequest) { try { this.write({ id: msg.id, error: { code: -32603, message: String(err.message || err) } }); } catch { /* gone */ } }
+    }
+  }
+
+  // A path from the agent, as a path inside the project; null if it points anywhere else.
+  inProject(p) {
+    if (typeof p !== 'string' || !p) return null;
+    const abs = path.resolve(this.root, p);
+    const rel = path.relative(this.root, abs);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+    return rel.split(path.sep).join('/');
+  }
+
+  async readFile({ path: p, line, limit }) {
+    const rel = this.inProject(p);
+    if (!rel) throw new Error('Spark only gives agents access to files inside the open project.');
+    let text = await fsp.readFile(path.join(this.root, rel), 'utf8');
+    if (line || limit) {
+      const lines = text.split('\n');
+      const from = Math.max(0, (line || 1) - 1);
+      text = lines.slice(from, limit ? from + limit : undefined).join('\n');
+    }
+    return { content: text };
+  }
+
+  async writeFile({ path: p, content }) {
+    const rel = this.inProject(p);
+    if (!rel) throw new Error('Spark only lets agents write files inside the open project.');
+    if (this.turn) await this.turn.beforeChange(rel);
+    const abs = path.join(this.root, rel);
+    await fsp.mkdir(path.dirname(abs), { recursive: true });
+    await fsp.writeFile(abs, String(content ?? ''), 'utf8');
+    if (this.turn) this.turn.changed(rel);
+    return {};
+  }
+
+  // Find files changed since the request started by something other than an edit tool (usually a
+  // command the agent ran), and record them so they show up as changes that can be undone.
+  async catchUp() {
+    const t = this.turn;
+    const base = this.baseline;
+    if (!t || !base) return;
+    const now = new Map();
+    const walk = async (dir, rel) => {
+      let items;
+      try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+      for (const it of items) {
+        if (now.size >= BASE_MAX_FILES * 2) return;
+        const r = rel ? `${rel}/${it.name}` : it.name;
+        const abs = path.join(dir, it.name);
+        if (it.isDirectory()) { if (!SKIP_DIRS.has(it.name)) await walk(abs, r); continue; }
+        if (!it.isFile()) continue;
+        try { const st = await fsp.stat(abs); now.set(r, { mtime: st.mtimeMs, size: st.size }); } catch { /* vanished */ }
+      }
+    };
+    await walk(this.root, '');
+    for (const [rel, cur] of now) {
+      const was = base.get(rel);
+      if (was && was.mtime === cur.mtime && was.size === cur.size) continue;
+      if (was && was.text === null) { was.mtime = cur.mtime; was.size = cur.size; continue; } // too large or not text: cannot be restored, so not listed
+      if (!was && cur.size > BASE_MAX_FILE) continue;
+      await t.beforeChange(rel, was ? was.text : null);
+      t.changed(rel);
+      base.set(rel, { mtime: cur.mtime, size: cur.size, text: was ? was.text : null, noted: true });
+    }
+    for (const [rel, was] of base) {
+      if (now.has(rel) || was.gone || was.text === null) continue;
+      was.gone = true; // deleted by the agent: undo puts it back
+      await t.beforeChange(rel, was.text);
+      t.changed(rel);
+    }
+  }
+
+  async onPermission({ toolCall, options }) {
+    const opts = Array.isArray(options) ? options : [];
+    const pick = (kinds) => { for (const k of kinds) { const o = opts.find((x) => x.kind === k); if (o) return o; } return null; };
+    if (!this.turn) return { outcome: { outcome: 'cancelled' } };
+    const tc = toolCall || {};
+    // Take a copy of any file it is about to change, so the change can be undone.
+    for (const loc of tc.locations || []) { const rel = this.inProject(loc.path); if (rel && /edit|delete|move/.test(tc.kind || 'edit')) await this.turn.beforeChange(rel); }
+    const what = String(tc.title || (this.tools.get(tc.toolCallId) || {}).title || 'take an action').slice(0, 400);
+    const ok = await this.turn.approve(what);
+    const chosen = ok ? pick(['allow_once', 'allow_always']) : pick(['reject_once', 'reject_always']);
+    return chosen ? { outcome: { outcome: 'selected', optionId: chosen.optionId } } : { outcome: { outcome: 'cancelled' } };
+  }
+
+  async onUpdate(u) {
+    const t = this.turn;
+    if (!u || !t) return;
+    const textOf = (c) => (c && c.type === 'text' && typeof c.text === 'string' ? c.text : '');
+    if (u.sessionUpdate === 'agent_message_chunk') { const s = textOf(u.content); if (s) t.emit({ type: 'token', agent: 'coder', kind: 'content', text: s }); return; }
+    if (u.sessionUpdate === 'agent_thought_chunk') { const s = textOf(u.content); if (s) t.emit({ type: 'token', agent: 'coder', kind: 'reasoning', text: s }); return; }
+    if (u.sessionUpdate === 'plan' || u.sessionUpdate === 'plan_update') {
+      const entries = (u.entries || (u.plan && u.plan.entries) || []).map((e) => ({ text: String(e.content || ''), status: e.status || 'pending' })).filter((e) => e.text);
+      t.emit({ type: 'plan', entries });
+      return;
+    }
+    if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return;
+
+    let tool = this.tools.get(u.toolCallId);
+    const first = !tool;
+    if (!tool) { tool = { title: '', kind: 'other', started: false, done: false, paths: [] }; this.tools.set(u.toolCallId, tool); }
+    if (u.title) tool.title = String(u.title);
+    if (u.kind) tool.kind = u.kind;
+    for (const loc of u.locations || []) { const rel = this.inProject(loc.path); if (rel && !tool.paths.includes(rel)) tool.paths.push(rel); }
+    const changes = /^(edit|delete|move)$/.test(tool.kind);
+    // What a file held before the agent changed it, from the diff it reports.
+    for (const c of u.content || []) {
+      if (c && c.type === 'diff') {
+        const rel = this.inProject(c.path);
+        if (!rel) continue;
+        if (!tool.paths.includes(rel)) tool.paths.push(rel);
+        await t.beforeChange(rel, c.oldText === undefined ? undefined : c.oldText);
+      }
+    }
+    if (changes && u.status !== 'completed' && u.status !== 'failed') for (const rel of tool.paths) await t.beforeChange(rel);
+
+    const name = KIND_TOOL[tool.kind] || tool.title || 'Working';
+    const args = tool.paths[0] && (tool.kind === 'read' || changes) ? { path: tool.paths[0] }
+      : tool.kind === 'execute' ? { command: tool.title }
+        : tool.kind === 'search' ? { query: tool.title } : {};
+    if (!tool.started && (first || u.status)) { tool.started = true; t.emit({ type: 'tool', agent: 'coder', id: u.toolCallId, name, args, phase: 'start' }); }
+    if (!tool.done && (u.status === 'completed' || u.status === 'failed')) {
+      tool.done = true;
+      t.emit({ type: 'tool', agent: 'coder', id: u.toolCallId, name, args, ok: u.status === 'completed', phase: 'end' });
+      if (changes && u.status === 'completed') for (const rel of tool.paths) t.changed(rel);
+      // A command (or any tool that is not a plain read or search) may have changed files on its own.
+      if (!/^(read|search|think|fetch)$/.test(tool.kind)) await this.catchUp();
+    }
+  }
+
+  async connect() {
+    if (this.sessionId) return;
+    if (!this.child) this.start();
+    const init = await this.request('initialize', {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false },
+      clientInfo: { name: 'spark', title: 'Spark', version: this.clientVersion },
+    }, 120000);
+    const methods = Array.isArray(init && init.authMethods) ? init.authMethods : [];
+    const open = () => this.request('session/new', { cwd: this.root, mcpServers: [] }, 120000);
+    let s;
+    try { s = await open(); } catch (err) {
+      if (!(err.code === -32000 || AUTH_NEEDED.test(String(err.message)))) throw err;
+      // Not signed in. Some agents can start their own sign-in (a browser window); others need the terminal.
+      const own = methods.find((m) => m.type !== 'terminal');
+      if (!own) throw new Error(`${this.spec.name} is not signed in. ${this.spec.loginHint}`);
+      try { await this.request('authenticate', { methodId: own.id }, 300000); s = await open(); }
+      catch { throw new Error(`${this.spec.name} is not signed in. ${this.spec.loginHint}`); }
+    }
+    this.sessionId = s.sessionId;
+  }
+
+  // Send one message and wait for the agent to finish. Returns the reason it stopped.
+  async prompt(text, { emit, approve, beforeChange, changed, signal }) {
+    await this.connect();
+    this.turn = { emit, approve, beforeChange, changed };
+    this.tools.clear();
+    try { this.baseline = await takeBaseline(this.root); } catch { this.baseline = null; }
+    const cancel = () => this.notify('session/cancel', { sessionId: this.sessionId });
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      const r = await this.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] });
+      await this.work; // let the last updates finish
+      await this.catchUp();
+      return (r && r.stopReason) || 'end_turn';
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      this.turn = null;
+      this.baseline = null;
+    }
+  }
+
+  dispose() {
+    const c = this.child;
+    this.child = null;
+    this.sessionId = null;
+    if (c) { try { c.stdin.end(); } catch { /* closed */ } try { c.kill(); } catch { /* gone */ } }
+  }
+}
+
+// One running agent per kind; a new chat or a different folder starts a fresh one.
+const running = new Map();
+function getAgent(id, root, clientVersion) {
+  if (!AGENTS[id]) throw new Error('Unknown agent.');
+  let a = running.get(id);
+  if (a && (!a.alive || a.root !== root)) { a.dispose(); a = null; }
+  if (!a) { a = new AcpAgent(id, root, clientVersion); running.set(id, a); }
+  return a;
+}
+function disposeAll() { for (const a of running.values()) a.dispose(); running.clear(); }
+
+module.exports = { AGENTS, listAgents, getAgent, disposeAll };

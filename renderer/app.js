@@ -748,6 +748,7 @@ function handleEvent(e) {
     case 'brief_review': if (!replaying) showBriefReview(e); break;
     case 'brief': showBrief(e); break;
     case 'phase': break;
+    case 'plan': break;
     case 'tool': {
       if (!replaying && e.args.path !== undefined) {
         const p = normPath(e.args.path);

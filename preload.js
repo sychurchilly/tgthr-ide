@@ -80,6 +80,7 @@ contextBridge.exposeInMainWorld('spark', {
   checkGet: call('check:get'),
   checkSet: call('check:set'),
   checkRun: call('check:run'),
+  acpList: call('acp:list'),
   setupFinish: call('setup:finish'),
   onTermExit: (cb) => ipcRenderer.on('term:exit', () => cb()),
 });

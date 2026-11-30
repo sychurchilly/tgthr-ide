@@ -236,6 +236,7 @@ function toWindow(channel, payload) {
 }
 
 const updater = require('./updater');
+const acp = require('./acp');
 const isNewer = updater.isNewer;
 const currentVersion = () => process.env.SPARK_FAKE_VERSION || app.getVersion();
 
@@ -405,7 +406,7 @@ function record(event) {
     const last = t[t.length - 1];
     if (last && last.type === 'token' && last.agent === event.agent) last.text += event.text;
     else t.push({ type: 'token', agent: event.agent, kind: 'content', text: event.text });
-  } else if (event.type === 'changes' || event.type === 'tool_stream' || event.type === 'context' || event.type === 'cmd' || event.type === 'brief_review' || event.type === 'phase' || event.type === 'usage' || event.type === 'speed') {
+  } else if (event.type === 'changes' || event.type === 'tool_stream' || event.type === 'context' || event.type === 'cmd' || event.type === 'brief_review' || event.type === 'phase' || event.type === 'usage' || event.type === 'speed' || event.type === 'plan') {
     // the change list is saved with the agent state; live typing and the context meter are not replayed
   } else if (event.type === 'approval') {
     t.push({ type: 'notice', text: `Asked to run: ${event.command}` });
@@ -457,6 +458,7 @@ function settleApprovals(value) {
 function setRoot(root) {
   saveSessionNow();
   agent?.stop();
+  acp.disposeAll(); // an installed agent works in one folder; the next request starts it in the new one
   settleApprovals(false);
   killTerm(); // the next terminal starts in the new folder
   ws = new Workspace(root);
@@ -567,24 +569,29 @@ function registerIpc() {
   ipcMain.handle('agent:send', (_e, payload) => {
     need();
     if (agent.busy) return false;
-    agent.setBackend(backendFor(payload && payload.mode)); // throws a clear message if nothing is set up
+    const mode = String((payload && payload.mode) || '');
+    // An installed agent (Claude Code, Codex, Gemini CLI...) carries out the request with its own tools.
+    const external = mode.startsWith('agent:') ? acp.getAgent(mode.slice(6), ws.root, app.getVersion()) : null;
+    if (!external) agent.setBackend(backendFor(mode)); // throws a clear message if nothing is set up
     const checkpointId = Date.now();
     const chat = activeChat();
     if (!chat.title) chat.title = String(payload.text || '').replace(/\s+/g, ' ').trim().slice(0, 60);
     chat.updatedAt = Date.now();
     record({ type: 'user', text: String(payload.text || ''), checkpoint: checkpointId });
-    agent.send({ ...payload, checkpointId });
+    if (external) agent.sendExternal({ ...payload, checkpointId }, external);
+    else agent.send({ ...payload, checkpointId });
     return checkpointId;
   });
   ipcMain.handle('agent:stop', () => { agent?.stop(); settleApprovals(false); });
   // New chat: the current one is kept in the history.
-  ipcMain.handle('agent:reset', () => { need(); startNewChat(); return true; });
+  ipcMain.handle('agent:reset', () => { need(); acp.disposeAll(); startNewChat(); return true; });
+  ipcMain.handle('acp:list', () => acp.listAgents());
   ipcMain.handle('chats:list', () => (session ? chatList() : []));
   ipcMain.handle('chats:open', (_e, id) => {
     need();
     const chat = session.chats.find((c) => c.id === id);
     if (!chat) throw new Error('That chat no longer exists.');
-    if (chat.id !== session.activeId) switchChat(chat);
+    if (chat.id !== session.activeId) { acp.disposeAll(); switchChat(chat); }
     return true;
   });
   ipcMain.handle('chats:delete', (_e, id) => {
@@ -987,6 +994,7 @@ if (!app.requestSingleInstanceLock()) {
     saveSessionNow();
     killTerm();
     servers?.stopAll();
+    acp.disposeAll();
     sensors?.stop();
   });
 }

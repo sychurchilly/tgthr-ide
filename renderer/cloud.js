@@ -10,7 +10,10 @@ const modelCache = {};  // provider id -> model list, for this run
 
 const gbOf = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
 const activeProvider = () => (cloudInfo ? cloudInfo.providers.find((p) => p.active) : null);
-const effectiveMode = () => (cloudInfo && cloudInfo.localReady && chatMode !== 'cloud' ? 'local' : 'cloud');
+let agents = [];        // installed agents (Claude Code, Codex, Gemini CLI...) and whether each is on this computer
+const agentOf = (mode) => (typeof mode === 'string' && mode.startsWith('agent:') ? agents.find((a) => a.id === mode.slice(6) && a.installed) || null : null);
+const effectiveMode = () => (agentOf(chatMode) ? chatMode : (cloudInfo && cloudInfo.localReady && chatMode !== 'cloud' ? 'local' : 'cloud'));
+async function refreshAgents() { try { agents = await api.acpList(); } catch { /* keep what we have */ } return agents; }
 
 async function refreshCloudInfo() {
   try { cloudInfo = await api.settingsGet(); } catch { /* keep the last known state */ }
@@ -24,13 +27,21 @@ function syncMode() {
   const sel = $('mode');
   sel.hidden = true; // kept for saved state; the model button below is what people use
   sel.value = effectiveMode();
+  const viaAgent = agentOf(effectiveMode());
   const cloud = effectiveMode() === 'cloud';
-  document.body.classList.toggle('mode-cloud', cloud);
+  document.body.classList.toggle('mode-cloud', cloud || !!viaAgent); // the Classifier only applies to the local models
   const badge = $('cloud-badge');
   const p = activeProvider();
   const ready = !!(p && p.model);
   badge.hidden = true;
   drawModelChip(cloud, p, ready);
+  if (viaAgent) {
+    const chip = $('model-chip');
+    chip.textContent = viaAgent.name;
+    chip.classList.add('cloud');
+    chip.classList.remove('warn');
+    chip.title = `${viaAgent.name} runs with your own ${viaAgent.maker} account. Your messages, and the code it reads, go to ${viaAgent.sendsTo}. Click to switch.`;
+  }
   badge.textContent = ready ? `Cloud · ${p.name} · ${p.model}` : 'Cloud · not connected (click to set up)';
   badge.classList.toggle('warn', !ready);
   badge.title = ready
@@ -38,7 +49,9 @@ function syncMode() {
     : 'No cloud provider is connected. Click to connect one.';
   const empty = document.querySelector('#chat-empty .muted');
   if (empty) {
-    empty.textContent = cloud
+    empty.textContent = viaAgent
+      ? `${viaAgent.name} reads your message and does the work with your own ${viaAgent.maker} account. You watch the edits being written into your project, and can undo any of them.`
+      : cloud
       ? 'A cloud model reads your message and does the work. You watch the edits being written into your project, and can undo any of them.'
       : 'The classifier turns your message into a clear prompt, and the coder carries it out. You watch the edits being written into your project, and can undo any of them.';
   }
@@ -86,6 +99,7 @@ async function useLocalSet(s) {
       if (s.installed) notice(`Switching to ${s.name}. The models take a moment to load; the dots in the bottom bar turn green when they are ready.`);
     }
     if (!s.installed) setTimeout(() => api.serversDownload().catch(() => {}), 2500); // once the model list has been swapped in
+    rememberAgentMode('');
     chatMode = 'local';
     syncMode();
     saveUi();
@@ -96,18 +110,61 @@ async function useLocalSet(s) {
 async function useCloudProvider(p) {
   try {
     if (!p.active) cloudInfo = await api.settingsSet({ provider: p.id });
+    rememberAgentMode('');
     chatMode = 'cloud';
     syncMode();
     saveUi();
   } catch (e) { notice(cleanError(e), 'error'); }
 }
 
+function rememberAgentMode(mode) { try { if (mode) localStorage.setItem('spark.agentMode', mode); else localStorage.removeItem('spark.agentMode'); } catch { /* not remembered */ } }
+
+// Use an installed agent. The first time, say plainly where messages and code go.
+async function useAgent(a) {
+  if (!a.installed) {
+    const needsNode = a.missing.includes('npx');
+    const copy = await uiConfirm({
+      title: `${a.name} is not set up yet`,
+      body: [
+        needsNode && a.missing.length === 1 ? 'It needs Node.js on this computer. Install it from nodejs.org, then reopen Spark.' : `Install it, then sign in once: ${a.install}`,
+        `After installing, run "${a.login}" in the terminal and sign in with your own ${a.maker} account. Spark never sees your login.`,
+      ],
+      ok: 'Copy the install command',
+      cancel: 'Close',
+    });
+    if (copy) { try { await api.copyText(a.install); notice('Copied. Paste it into the terminal (Ctrl+`).'); } catch { /* clipboard unavailable */ } }
+    return;
+  }
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem('spark.agentsSeen') || '{}') || {}; } catch { seen = {}; }
+  if (!seen[a.id]) {
+    const ok = await uiConfirm({
+      title: `Use ${a.name}?`,
+      body: [
+        `${a.name} runs on this computer with your own ${a.maker} account and does the work with its own tools. Your messages, and the code it reads, go to ${a.sendsTo}; their terms and your plan's limits apply.`,
+        'Spark starts the program you installed and shows what it does. It never sees or stores your login. The Classifier and Spark\'s own plan are not used with an installed agent.',
+      ],
+      ok: 'Continue',
+      cancel: 'Not now',
+    });
+    if (!ok) return;
+    seen[a.id] = true;
+    try { localStorage.setItem('spark.agentsSeen', JSON.stringify(seen)); } catch { /* asked again next time */ }
+  }
+  chatMode = `agent:${a.id}`;
+  rememberAgentMode(chatMode);
+  syncMode();
+}
+
 function closeModelMenu() { const m = document.getElementById('model-menu'); if (m) m.remove(); }
 
-function openModelMenu(ev) {
+async function openModelMenu(ev) {
   ev.stopPropagation();
   if (document.getElementById('model-menu')) return closeModelMenu();
   if (!cloudInfo) return;
+  await refreshAgents();
+  if (document.getElementById('model-menu')) return;
+  const agentNow = agentOf(effectiveMode());
   const cloudNow = effectiveMode() === 'cloud';
   const menu = el('div');
   menu.id = 'model-menu';
@@ -119,10 +176,12 @@ function openModelMenu(ev) {
   };
   const locals = cloudInfo.localSets.filter((s) => s.fits).reverse();
   if (locals.length) menu.append(el('div', 'mm-head', 'On this computer'));
-  for (const s of locals) row(s.name, s.installed ? s.coderName : `${s.coderName} · ${gbOf(s.downloadBytes)} download`, !cloudNow && cloudInfo.localSet === s.id, () => useLocalSet(s));
+  for (const s of locals) row(s.name, s.installed ? s.coderName : `${s.coderName} · ${gbOf(s.downloadBytes)} download`, !cloudNow && !agentNow && cloudInfo.localSet === s.id, () => useLocalSet(s));
   const connected = cloudInfo.providers.filter((p) => p.model && (p.hasKey || p.keyOptional));
   if (connected.length) menu.append(el('div', 'mm-head', 'Cloud'));
   for (const p of connected) row(modelLabel(p), p.name, cloudNow && p.active, () => useCloudProvider(p));
+  if (agents.length) menu.append(el('div', 'mm-head', 'Installed agents'));
+  for (const a of agents) row(a.name, a.installed ? `${a.maker} · your account` : 'Not set up', !!agentNow && agentNow.id === a.id, () => useAgent(a));
   const more = el('button', 'mm-row mm-more');
   more.append(el('span', 'mm-title', connected.length ? 'Manage models' : 'Connect a cloud model'));
   more.onclick = () => { closeModelMenu(); openSettings(connected.length && cloudInfo.canRunLocal ? 'local' : 'cloud'); };
@@ -550,8 +609,10 @@ function showWizard(step = 'check') {
 async function initCloud() {
   await refreshCloudInfo();
   if (!cloudInfo) return;
+  await refreshAgents();
+  try { const m = localStorage.getItem('spark.agentMode'); if (m && agentOf(m)) chatMode = m; } catch { /* start on the usual model */ }
 
-  $('mode').onchange = () => { chatMode = $('mode').value === 'cloud' ? 'cloud' : 'local'; syncMode(); saveUi(); };
+  $('mode').onchange = () => { if (agentOf(chatMode)) return; chatMode = $('mode').value === 'cloud' ? 'cloud' : 'local'; syncMode(); saveUi(); };
   $('cloud-badge').onclick = () => openSettings('cloud');
   $('model-chip').onclick = openModelMenu;
   syncMode();
