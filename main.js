@@ -474,7 +474,8 @@ function defaultProjectDir() {
   return os.homedir();
 }
 
-const publicState = () => (ws ? { root: ws.root, name: ws.name } : { root: null, name: null });
+// home: true while working in Spark's own folder, which is what "no project open" means.
+const publicState = () => (ws ? { root: ws.root, name: ws.name, home: path.resolve(ws.root) === path.resolve(defaultProjectDir()) } : { root: null, name: null, home: false });
 const need = () => { if (!ws) throw new Error('Open a folder first.'); };
 
 // ---------- IPC ----------

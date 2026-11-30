@@ -10,6 +10,7 @@ const el = (tag, cls, text) => {
   return n;
 };
 
+let atHome = false; // true while no project is open (Spark is working in its own folder)
 let editor = null;
 let diffEditor = null;
 let hasFolder = false;
@@ -612,16 +613,40 @@ async function refreshTree() {
 
 async function applyState(state) {
   hasFolder = !!state.root;
+  atHome = !!state.home;
   $('project-name').textContent = state.name || '';
-  $('project-name').hidden = !hasFolder;
+  $('project-name').hidden = !hasFolder || atHome; // Spark's own folder is not a project
+  $('close-project').hidden = !hasFolder || atHome;
   $('reveal-folder').hidden = !hasFolder;
   $('new-file').hidden = !hasFolder;
   if (typeof renderRecents === 'function') renderRecents();
   document.title = state.name ? `${state.name} — Spark` : 'Spark';
-  $('welcome-text').textContent = hasFolder ? 'Pick a file on the left, or ask the assistant on the right.' : 'Open a folder to start.';
+  $('welcome-text').textContent = !hasFolder ? 'Open a folder to start.' : atHome ? 'No project is open. Open a folder, or ask the assistant on the right.' : 'Pick a file on the left, or ask the assistant on the right.';
   $('welcome-open').hidden = hasFolder;
   if (!hasFolder) { $('tree').textContent = ''; $('tree').append(el('div', 'tree-empty', 'No folder open.')); return; }
   await refreshTree();
+}
+
+// Close every open file and show the welcome screen.
+function closeAllTabs() {
+  for (const t of tabs.values()) t.model.dispose();
+  tabs.clear();
+  activePath = null;
+  editor.setModel(null);
+  if (review) closeReview(false);
+  showCenter('welcome');
+  renderTabs();
+  saveUi();
+}
+
+// Close the project: go back to Spark's own folder and the first screen.
+async function closeProject() {
+  if (busy) return notice('The assistant is still working. Wait for it to finish, or stop it, then close the project.');
+  const state = await api.getState();
+  if (state.home) return;
+  const info = await api.settingsGet();
+  await openFolder(info.defaultFolder); // asks about unsaved changes
+  if ((await api.getState()).home) closeAllTabs();
 }
 
 async function openFolder(path) {
@@ -957,6 +982,7 @@ function initKeys() {
     if (e.target instanceof Element && e.target.closest('#terminal')) return;
     if (k === 's') run(() => saveTab(focusedTab()).catch((err) => notice(`Could not save: ${cleanError(err)}`, 'error')));
     else if (k === 'o') run(openFolder);
+    else if (k === 'w' && e.shiftKey) run(() => closeProject().catch((err) => notice(cleanError(err), 'error')));
     else if (k === 'l') run(() => $('input').focus());
     else if (k === 'b') run(() => document.body.classList.toggle('no-sidebar'));
     else if (k === 'w') run(() => { if (review) closeReview(true); else if (activePath) closeTab(activePath); });
@@ -971,6 +997,7 @@ async function start() {
   initKeys();
 
   $('open-folder').onclick = openFolder;
+  $('close-project').onclick = () => closeProject().catch((e) => notice(cleanError(e), 'error'));
   const reveal = () => api.revealFolder().catch((err) => notice(cleanError(err), 'error'));
   $('reveal-folder').onclick = reveal;
   $('project-name').onclick = reveal;
