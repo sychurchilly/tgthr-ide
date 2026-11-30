@@ -1,4 +1,4 @@
-// Fetches the coding agents (Claude, ChatGPT / Codex, Kimi, Qwen) into Spark's own folder.
+// Fetches the coding agents (Claude, ChatGPT / Codex, Kimi) into Spark's own folder.
 // The Windows installer runs this while Spark is being installed, so they are in place before the
 // first start. It is run by Spark's own program acting as the JavaScript runtime:
 //   ELECTRON_RUN_AS_NODE=1 Spark.exe resources/app/scripts/install-agents.js

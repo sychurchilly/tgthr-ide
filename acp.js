@@ -50,16 +50,6 @@ const AGENTS = {
     loginHint: 'Run "kimi" in the terminal and use /login, then send your message again.',
     sendsTo: 'Moonshot AI',
   },
-  qwen: {
-    name: 'Qwen', plan: 'Qwen Plus or Pro', maker: 'Alibaba',
-    packages: ['@qwen-code/qwen-code'], entry: ['@qwen-code/qwen-code', 'qwen'], args: ['--acp'], approxMB: 200, cli: 'qwen',
-    needs: ['qwen'],
-    command: () => ({ cmd: 'qwen', args: ['--acp'] }),
-    install: 'npm install -g @qwen-code/qwen-code',
-    login: 'qwen', signIn: { cli: 'qwen', args: [], type: '/auth\r' }, // Qwen signs in from inside its own screen
-    loginHint: 'Run "qwen" in the terminal and use /auth to sign in, then send your message again.',
-    sendsTo: 'Alibaba',
-  },
 };
 
 // ----- finding the programs -----
@@ -483,7 +473,6 @@ function writeLaunchers() {
   } catch { /* not installed */ }
   put('codex', binOf(agentDir('codex'), '@openai/codex', 'codex'), true);
   put('kimi', localEntry('kimi'), true);
-  put('qwen', localEntry('qwen'), true);
   return bin;
 }
 const launcherDir = () => path.join(home.dir, 'bin');
@@ -542,7 +531,7 @@ async function installMissing(report = () => {}) {
 // A folder left behind by an agent Spark no longer offers.
 function removeRetired() {
   if (!home.dir) return;
-  for (const old of ['gemini']) { try { require('fs').rmSync(agentDir(old), { recursive: true, force: true }); require('fs').rmSync(path.join(home.dir, 'bin', process.platform === 'win32' ? `${old}.cmd` : old), { force: true }); } catch { /* nothing to remove */ } }
+  for (const old of ['gemini', 'qwen']) { try { require('fs').rmSync(agentDir(old), { recursive: true, force: true }); require('fs').rmSync(path.join(home.dir, 'bin', process.platform === 'win32' ? `${old}.cmd` : old), { force: true }); } catch { /* nothing to remove */ } }
 }
 
 function removeAgent(id) {

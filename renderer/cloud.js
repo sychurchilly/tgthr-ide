@@ -1,5 +1,5 @@
 'use strict';
-/* global showMenu, uiConfirm, cleanModelName, signInDialog, $, api, el, notice, cleanError, hasFolder, saveUi, updateMeter, openSettings, closeSettings, field, mirrorOf */
+/* global showMenu, uiConfirm, cleanModelName, signInQuietly, cancelSignIn, $, api, el, notice, cleanError, hasFolder, saveUi, updateMeter, openSettings, closeSettings, field, mirrorOf */
 
 // Cloud models: connecting providers, choosing between local and cloud, the first-run setup,
 // the always-visible cloud marker, and exact usage figures.
@@ -146,9 +146,16 @@ async function linkAgent(a, redraw = () => {}) {
     }
     set({ working: `Waiting for you to sign in on ${a.maker}'s page…`, problem: '' });
     const r = await api.acpSignIn(a.id);
-    // Some agents sign in with their own command: that runs in a dialog here, not in a terminal elsewhere.
-    const ok = r && r.terminal ? await signInDialog(a) : true;
-    set(ok ? { signedIn: true } : { signedIn: false, problem: '' });
+    // Some agents sign in with their own command. It runs out of sight and opens the maker's page in
+    // the browser; this row just says what is happening until the agent reports it is signed in.
+    let ok = true;
+    let problem = '';
+    if (r && r.terminal) {
+      const out = await signInQuietly(a, (u) => set({ working: u.text, signing: true, url: u.url, problem: '' }));
+      ok = out.ok;
+      problem = out.problem;
+    }
+    set(ok ? { signedIn: true } : { signedIn: false, problem });
     if (ok && window.SETUP_WINDOW) rememberAgentMode(`agent:${a.id}`); // start the editor on the account just linked
     return ok;
   } catch (e) {
@@ -193,7 +200,11 @@ function renderAccounts(box, bare = false) {
       text.append(head, el('div', 'shint', st.problem ? st.problem : what));
       const actions = el('div', 'acct-actions');
       const btn = (label, cls, fn) => { const b = el('button', cls, label); b.onclick = () => fn().catch((e) => { accountState[a.id] = { ...(accountState[a.id] || {}), working: '', problem: cleanError(e) }; draw(); }); actions.append(b); return b; };
-      if (st.installing || st.checking || st.working) {
+      if (st.signing) {
+        // signing in: the page can be reopened, or the attempt cancelled
+        if (st.url) btn('Open the page again', 'ghost', () => api.signinOpen(st.url));
+        btn('Cancel', 'ghost', async () => { cancelSignIn(); });
+      } else if (st.installing || st.checking || st.working) {
         // what is happening shows in the status text
       } else if (a.installed && st.signedIn) {
         if (!window.SETUP_WINDOW) btn('Use', 'ghost', async () => { closeSettings(); await useAgent(a); });
@@ -672,7 +683,7 @@ function showWizard(step = 'check') {
       const state = !s.fits ? `needs ${s.needsGB} GB of GPU memory` : s.installed ? 'already downloaded' : `${gbOf(s.downloadBytes)} download`;
       option({ id: s.id, title: s.name, desc: s.short || s.summary, detail: `${s.coderName} + Classifier · ${state}`, disabled: !s.fits });
     }
-    option({ id: 'cloud', title: 'Your AI accounts', desc: 'Sign in with Claude, ChatGPT, Kimi or Qwen, or use an API key. Your messages and code go to that provider.' });
+    option({ id: 'cloud', title: 'Your AI accounts', desc: 'Sign in with Claude, ChatGPT or Kimi, or use an API key. Your messages and code go to that provider.' });
     for (const r of rows) r.row.classList.toggle('on', r.id === picked);
     side.append(options);
 
