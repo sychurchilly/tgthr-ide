@@ -166,7 +166,7 @@ async function renameItem(entry) {
 }
 
 async function deleteItem(entry) {
-  if (!window.confirm(`Move "${entry.path}" to the Recycle Bin?`)) return;
+  if (!(await uiConfirm({ title: 'Delete this item?', body: `"${entry.path}" will be moved to the Recycle Bin.`, ok: 'Delete', danger: true }))) return;
   try {
     await api.trashPath(entry.path);
     await closeTabsUnder(entry.path);
@@ -275,7 +275,7 @@ function addRestore(bubble, checkpoint) {
   const btn = el('button', 'restore', 'Restore');
   btn.title = 'Put the project files back to how they were just before this message';
   btn.onclick = async () => {
-    if (!window.confirm('Restore the project files to how they were just before this message?\n\nEverything the assistant changed from this message onward will be undone. Edits you made by hand are not tracked.')) return;
+    if (!(await uiConfirm({ title: 'Restore the project to this point?', body: ['The files go back to how they were just before this message. Everything the assistant changed from this message onward will be undone.', 'Edits you made by hand are not tracked, so they are not restored.'], ok: 'Restore', danger: true }))) return;
     try {
       const out = await api.checkpointRestore(checkpoint);
       for (const u of out) if (u.deleted) closeTab(u.path, true);
@@ -626,7 +626,7 @@ async function toggleHistory(show) {
     del.title = 'Delete this chat for good';
     del.onclick = async (e) => {
       e.stopPropagation();
-      if (!window.confirm(`Delete the chat "${c.title}"? This cannot be undone.`)) return;
+      if (!(await uiConfirm({ title: 'Delete this chat?', body: `"${c.title}" will be deleted for good.`, ok: 'Delete', danger: true }))) return;
       try { await api.chatsDelete(c.id); if (c.active) await reloadChat(); await toggleHistory(true); } catch (err) { notice(cleanError(err), 'error'); }
     };
     row.append(text, del);

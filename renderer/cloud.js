@@ -1,5 +1,5 @@
 'use strict';
-/* global showMenu, $, api, el, notice, cleanError, hasFolder, saveUi, updateMeter, openSettings, closeSettings, field, mirrorOf */
+/* global showMenu, uiConfirm, cleanModelName, $, api, el, notice, cleanError, hasFolder, saveUi, updateMeter, openSettings, closeSettings, field, mirrorOf */
 
 // Cloud models: connecting providers, choosing between local and cloud, the first-run setup,
 // the always-visible cloud marker, and exact usage figures.
@@ -47,30 +47,50 @@ function syncMode() {
 
 // The model in use, shown in the message box. Click it to switch between the local sets and
 // any connected cloud model.
+// Display names the provider gave for models picked here, kept between sessions.
+let givenNames = {};
+try { givenNames = JSON.parse(localStorage.getItem('spark.modelNames') || '{}') || {}; } catch { givenNames = {}; }
+function rememberModelName(providerId, id, name) {
+  if (!name || name === id) return;
+  givenNames[`${providerId}:${id}`] = name;
+  try { localStorage.setItem('spark.modelNames', JSON.stringify(givenNames)); } catch { /* kept for this session only */ }
+}
+const modelLabel = (p) => cleanModelName(p.model, givenNames[`${p.id}:${p.model}`]);
+
 function drawModelChip(cloud, p, ready) {
   const chip = $('model-chip');
   chip.hidden = false;
   const set = cloudInfo.localSets.find((s) => s.id === cloudInfo.localSet);
-  chip.textContent = cloud ? (ready ? `Cloud · ${p.name} · ${p.model}` : 'No model connected') : (set ? `${set.name} · ${set.coderName}` : 'Local models');
+  chip.textContent = cloud ? (ready ? modelLabel(p) : 'Choose a model') : (set ? set.name : 'Local');
   chip.classList.toggle('cloud', cloud && ready);
   chip.classList.toggle('warn', cloud && !ready);
   chip.title = cloud
-    ? (ready ? `Your messages, and the parts of your code the assistant reads, are sent to ${p.name}. Click to switch model.` : 'No model is connected. Click to choose one.')
-    : 'Runs on this computer; nothing is sent anywhere. Click to switch model.';
+    ? (ready ? `Cloud model from ${p.name}. Your messages, and the parts of your code the assistant reads, are sent to ${p.name}. Click to switch.` : 'No model is connected. Click to choose one.')
+    : `${set ? `${set.name}: ${set.coderName} with the Classifier. ` : ''}Runs on this computer; nothing is sent anywhere. Click to switch.`;
 }
 
+// Switch to a local set. If it is not on this computer yet, ask before downloading it.
 async function useLocalSet(s) {
   try {
+    if (!s.installed) {
+      const ok = await uiConfirm({
+        title: `Download ${s.name}?`,
+        body: [`${s.coderName} with the Classifier: ${gbOf(s.downloadBytes)}, downloaded once.`, 'It carries on in the background and picks up where it left off if interrupted. Progress shows at the top of the Assistant panel.'],
+        ok: `Download ${gbOf(s.downloadBytes)}`,
+        cancel: 'Not now',
+      });
+      if (!ok) return false;
+    }
     if (!cloudInfo.settings.localModels || cloudInfo.localSet !== s.id) {
       cloudInfo = await api.settingsSet({ localModels: true, localSet: s.id });
-      notice(s.installed
-        ? `Switching to ${s.name}. The models take a moment to load; the dots in the bottom bar turn green when they are ready.`
-        : `Switched to ${s.name}. It is not downloaded yet: use the Download button at the top of the Assistant panel (${gbOf(s.downloadBytes)}).`);
+      if (s.installed) notice(`Switching to ${s.name}. The models take a moment to load; the dots in the bottom bar turn green when they are ready.`);
     }
+    if (!s.installed) setTimeout(() => api.serversDownload().catch(() => {}), 2500); // once the model list has been swapped in
     chatMode = 'local';
     syncMode();
     saveUi();
-  } catch (e) { notice(cleanError(e), 'error'); }
+    return true;
+  } catch (e) { notice(cleanError(e), 'error'); return false; }
 }
 
 async function useCloudProvider(p) {
@@ -82,23 +102,40 @@ async function useCloudProvider(p) {
   } catch (e) { notice(cleanError(e), 'error'); }
 }
 
+function closeModelMenu() { const m = document.getElementById('model-menu'); if (m) m.remove(); }
+
 function openModelMenu(ev) {
+  ev.stopPropagation();
+  if (document.getElementById('model-menu')) return closeModelMenu();
   if (!cloudInfo) return;
   const cloudNow = effectiveMode() === 'cloud';
-  const mark = (on) => (on ? '●  ' : '○  ');
-  const items = [];
-  for (const s of [...cloudInfo.localSets].reverse()) {
-    if (!s.fits) continue;
-    items.push({ label: `${mark(!cloudNow && cloudInfo.localSet === s.id)}${s.name} · ${s.coderName}${s.installed ? '' : `  (${gbOf(s.downloadBytes)} download)`}`, run: () => useLocalSet(s) });
-  }
+  const menu = el('div');
+  menu.id = 'model-menu';
+  const row = (title, detail, on, run) => {
+    const b = el('button', `mm-row${on ? ' on' : ''}`);
+    b.append(el('i', 'mm-dot'), el('span', 'mm-title', title), el('span', 'mm-detail', detail));
+    b.onclick = () => { closeModelMenu(); run(); };
+    menu.append(b);
+  };
+  const locals = cloudInfo.localSets.filter((s) => s.fits).reverse();
+  if (locals.length) menu.append(el('div', 'mm-head', 'On this computer'));
+  for (const s of locals) row(s.name, s.installed ? s.coderName : `${s.coderName} · ${gbOf(s.downloadBytes)} download`, !cloudNow && cloudInfo.localSet === s.id, () => useLocalSet(s));
   const connected = cloudInfo.providers.filter((p) => p.model && (p.hasKey || p.keyOptional));
-  if (items.length && connected.length) items.push('-');
-  for (const p of connected) items.push({ label: `${mark(cloudNow && p.active)}Cloud · ${p.name} · ${p.model}`, run: () => useCloudProvider(p) });
-  if (items.length) items.push('-');
-  items.push({ label: connected.length ? 'Manage models…' : 'Connect a cloud model…', run: () => openSettings(connected.length && cloudInfo.canRunLocal ? 'local' : 'cloud') });
-  // Open just above the button.
+  if (connected.length) menu.append(el('div', 'mm-head', 'Cloud'));
+  for (const p of connected) row(modelLabel(p), p.name, cloudNow && p.active, () => useCloudProvider(p));
+  const more = el('button', 'mm-row mm-more');
+  more.append(el('span', 'mm-title', connected.length ? 'Manage models' : 'Connect a cloud model'));
+  more.onclick = () => { closeModelMenu(); openSettings(connected.length && cloudInfo.canRunLocal ? 'local' : 'cloud'); };
+  menu.append(more);
+  document.body.append(menu);
+  // Sits just above the button, kept inside the window.
   const r = $('model-chip').getBoundingClientRect();
-  showMenu({ preventDefault() { ev.preventDefault(); ev.stopPropagation(); }, clientX: r.left, clientY: r.top - 8 - 30 * items.length }, items);
+  const m = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(r.left - 8, window.innerWidth - m.width - 8))}px`;
+  menu.style.top = `${Math.max(8, r.top - m.height - 6)}px`;
+  const away = (e) => { if (!(e.target instanceof Element && e.target.closest('#model-menu, #model-chip'))) { closeModelMenu(); window.removeEventListener('mousedown', away, true); } };
+  window.addEventListener('mousedown', away, true);
+  window.addEventListener('keydown', function esc(e) { if (e.key === 'Escape') { closeModelMenu(); window.removeEventListener('keydown', esc, true); } }, true);
 }
 
 // Asked once before the first cloud request, and whenever nothing is connected.
@@ -111,7 +148,7 @@ async function cloudGate() {
     return false;
   }
   if (!cloudInfo.settings.cloudNoticeSeen) {
-    const ok = window.confirm(`You are about to use a cloud model.\n\nYour messages, and the parts of your code the assistant reads, will be sent to ${p.name}. Their terms and pricing apply, and your account there is charged for what you use.\n\nContinue?`);
+    const ok = await uiConfirm({ title: 'Use a cloud model?', body: [`Your messages, and the parts of your code the assistant reads, will be sent to ${p.name}.`, 'Their terms and pricing apply, and your account there is charged for what you use.'], ok: 'Continue', cancel: 'Not now' });
     if (!ok) return false;
     cloudInfo = await api.settingsSet({ cloudNoticeSeen: true });
   }
@@ -147,7 +184,8 @@ function fillModels(select, p, list) {
   blank.value = '';
   select.append(blank);
   for (const m of list) {
-    const o = el('option', null, m.name && m.name !== m.id ? `${m.name}  (${m.id})` : m.id);
+    const o = el('option', null, cleanModelName(m.id, m.name));
+    o.title = m.id;
     o.value = m.id;
     select.append(o);
   }
@@ -227,7 +265,7 @@ function providerCard(p, rerender) {
   if (p.hasKey) {
     const b = el('button', 'ghost', 'Remove key');
     b.onclick = () => run(async () => {
-      if (!window.confirm(`Remove the saved ${p.name} key from this computer?`)) return;
+      if (!(await uiConfirm({ title: `Remove the ${p.name} key?`, body: 'The saved key is deleted from this computer. You can add it again later.', ok: 'Remove', danger: true }))) return;
       cloudInfo = await api.cloudRemoveKey(p.id);
       delete modelCache[p.id];
       rerender();
@@ -260,6 +298,7 @@ function providerCard(p, rerender) {
       if (!select.value) return;
       cloudInfo = await api.cloudSetModel(p.id, select.value);
       p.model = select.value;
+      rememberModelName(p.id, select.value, ((modelCache[p.id] || []).find((x) => x.id === select.value) || {}).name);
       syncMode();
     });
     reload.onclick = () => load(true);
@@ -319,9 +358,9 @@ function renderLocalSettings(box) {
       const hd = el('div', 'woption-head');
       hd.append(el('span', 'woption-title', s.name));
       text.append(hd, el('div', 'woption-desc', s.short || s.summary));
-      text.append(el('div', 'woption-detail', `Classifier + ${s.coderName} · ${!s.fits ? `needs ${s.needsGB} GB of GPU memory` : s.installed ? 'downloaded' : `${gbOf(s.downloadBytes)} download`}`));
+      text.append(el('div', 'woption-detail', `${s.coderName} + Classifier · ${!s.fits ? `needs ${s.needsGB} GB of GPU memory` : s.installed ? 'downloaded' : `${gbOf(s.downloadBytes)} download`}`));
       row.append(el('i', 'wradio'), text);
-      row.onclick = async () => { if (pick.value === s.id) return; pick.value = s.id; await pick.onchange(); openSettings('local'); };
+      row.onclick = async () => { if ((cloudInfo.localSet || 'swift') === s.id && cloudInfo.settings.localModels) return; if (await useLocalSet(s)) openSettings('local'); };
       opts.append(row);
     }
     box.append(opts);
@@ -434,7 +473,7 @@ function showWizard(step = 'check') {
     // Most capable first.
     for (const s of [...cloudInfo.localSets].reverse()) {
       const state = !s.fits ? `needs ${s.needsGB} GB of GPU memory` : s.installed ? 'already downloaded' : `${gbOf(s.downloadBytes)} download`;
-      option({ id: s.id, title: s.name, desc: s.short || s.summary, detail: `Classifier + ${s.coderName} · ${state}`, disabled: !s.fits });
+      option({ id: s.id, title: s.name, desc: s.short || s.summary, detail: `${s.coderName} + Classifier · ${state}`, disabled: !s.fits });
     }
     option({ id: 'cloud', title: 'Cloud', desc: 'Anthropic, OpenAI, Google, OpenRouter or your own server. Your messages and code go to that provider, and they bill you.' });
     for (const r of rows) r.row.classList.toggle('on', r.id === picked);

@@ -814,3 +814,26 @@ body.setup-window .plist .pcard:first-child { padding-top: 2px; }
 #model-chip.cloud { color: var(--amber); }
 #model-chip.warn { color: var(--red); }
 .composer-row.options { flex-wrap: wrap; row-gap: 6px; }
+
+/* ---------- Spark's own dialogs ---------- */
+.dlg-back { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, 0.55); -webkit-app-region: no-drag; }
+.dlg { width: min(420px, 100%); padding: 22px 24px 18px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); user-select: text; }
+.dlg-title { font-size: 16px; font-weight: 600; letter-spacing: -0.2px; }
+.dlg-body { margin: 8px 0 0; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.dlg-actions button { padding: 7px 16px; }
+button.primary.danger { background: var(--red); color: #1a0606; }
+body.theme-light .dlg-back { background: rgba(30, 40, 60, 0.3); }
+
+/* ---------- model menu ---------- */
+#model-menu { position: fixed; z-index: 90; min-width: 270px; max-width: 360px; padding: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55); }
+.mm-head { padding: 8px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; text-transform: uppercase; color: var(--faint); }
+.mm-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.mm-row:hover { background: var(--hover); }
+.mm-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.mm-row.on .mm-dot { background: var(--accent); }
+.mm-title { flex: none; font-weight: 500; }
+.mm-row.on .mm-title { font-weight: 600; }
+.mm-detail { flex: 1; min-width: 0; text-align: right; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-more { margin-top: 4px; padding-left: 26px; color: var(--muted); border-top: 1px solid var(--border); border-radius: 0 0 6px 6px; }
+#model-chip.cloud::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }

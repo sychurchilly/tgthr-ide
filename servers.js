@@ -36,7 +36,7 @@ class ModelServers {
     this.status = {};
     this.restarts = {};
     this.paused = new Set(); // models the user unloaded on purpose
-    for (const m of models) this.status[m.key] = { label: m.label, state: 'checking', bytes: m.bytes, file: m.file, port: m.port };
+    for (const m of models) this.status[m.key] = { label: m.label, state: 'checking', bytes: m.bytes, file: m.file, displayName: m.displayName, port: m.port };
   }
 
   // Switch to a different set of models: stop what is running, then bring up the new set.

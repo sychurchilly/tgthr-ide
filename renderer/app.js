@@ -531,7 +531,11 @@ async function liveSettle(path) {
 function closeTab(path, force = false) {
   const t = tabs.get(path);
   if (!t) return;
-  if (!force && isDirty(t) && !window.confirm(`Discard unsaved changes to ${path}?`)) return;
+  if (!force && isDirty(t)) {
+    uiConfirm({ title: 'Discard unsaved changes?', body: `${path} has changes that have not been saved.`, ok: 'Discard', cancel: 'Keep editing', danger: true })
+      .then((ok) => { if (ok) closeTab(path, true); });
+    return;
+  }
   const order = [...tabs.keys()];
   const idx = order.indexOf(path);
   tabs.delete(path);
@@ -621,7 +625,7 @@ async function applyState(state) {
 }
 
 async function openFolder(path) {
-  if ([...tabs.values()].some(isDirty) && !window.confirm('You have unsaved changes. Open another folder anyway?')) return;
+  if ([...tabs.values()].some(isDirty) && !(await uiConfirm({ title: 'Open another folder?', body: 'You have unsaved changes. They will be lost if you switch folders now.', ok: 'Open anyway', cancel: 'Stay here', danger: true }))) return;
   const before = (await api.getState()).root;
   const state = typeof path === 'string' ? await api.openFolderPath(path) : await api.openFolder();
   if (!state.root || state.root === before) return;

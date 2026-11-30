@@ -1,5 +1,5 @@
 'use strict';
-/* global renderLocalSettings, renderCloudSettings, showWizard, monaco, $, api, el, editor, term, aterm, tabs, activePath, review, hasFolder, pendingChanges, notice, cleanError,
+/* global cleanModelName, uiConfirm, renderLocalSettings, renderCloudSettings, showWizard, monaco, $, api, el, editor, term, aterm, tabs, activePath, review, hasFolder, pendingChanges, notice, cleanError,
    openFile, closeTab, saveTab, isDirty, activate, refreshTree, renderTabs, showMenu, projectFiles, filesChanged,
    keepChange, undoChange, fitTerminal, atermFit, updateSaveUi, toggleHistory, saveUi, syncModeUi, openFolder, showCenter */
 
@@ -288,7 +288,7 @@ async function renderModelPanel() {
     const dot = el('i', `dot ${m.state === 'ready' ? 'up' : m.state === 'error' ? 'down' : ''}`);
     const title = el('div', 'mtitle');
     title.append(dot, el('span', null, m.label), el('span', 'mstate', STATE_TEXT[m.state] || m.state));
-    text.append(title, el('div', 'msub', `${m.file} · ${(m.bytes / 1e9).toFixed(1)} GB`));
+    text.append(title, el('div', 'msub', `${m.displayName || cleanModelName(m.file)} · ${(m.bytes / 1e9).toFixed(1)} GB`));
     if (m.message) text.append(el('div', 'msub bad', m.message));
     const actions = el('div', 'mactions');
     const btn = (label, tip, fn) => { const b = el('button', 'ghost', label); b.title = tip; b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { notice(cleanError(e), 'error'); } }; actions.append(b); };
