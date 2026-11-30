@@ -9,14 +9,14 @@ const PROVIDERS = {
     kind: 'anthropic',
     keyUrl: 'https://console.anthropic.com/settings/keys',
     defaultModel: 'claude-opus-5-5',
-    note: 'API key only. Claude subscriptions cannot be used in other apps.',
+    note: 'API key from the Claude Console, billed per use.',
   },
   openai: {
     name: 'OpenAI',
     kind: 'openai',
     baseUrl: 'https://api.openai.com/v1',
     keyUrl: 'https://platform.openai.com/api-keys',
-    note: 'API key. A ChatGPT subscription is separate from API access.',
+    note: 'API key from the OpenAI platform, billed per use.',
   },
   gemini: {
     name: 'Google Gemini',

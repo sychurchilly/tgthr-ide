@@ -123,13 +123,15 @@ let accountsWatched = false;
 
 // Run a command in Spark's own terminal, where the tool's sign-in or install takes place.
 async function runInTerminal(command) {
+  if (window.SETUP_WINDOW) { cloudInfo = await api.settingsSet({ pendingSignIn: command }); return 'later'; }
   closeSettings();
   await window.__ui.toggleTerminal(true);
   setTimeout(() => api.termInput(`${command}\r`), 900);
+  return 'now';
 }
 
-function renderAccounts(box) {
-  box.append(el('div', 'shint sintro', 'Use the plans you already have. Sign in on each maker\'s own page; Spark never sees or stores your login.'));
+function renderAccounts(box, bare = false) {
+  if (!bare) box.append(el('div', 'shint sintro', 'Use the plans you already have. Sign in on each maker\'s own page; Spark never sees or stores your login.'));
   const list = el('div', 'acct-list');
   box.append(list);
   const draw = () => {
@@ -152,7 +154,7 @@ function renderAccounts(box) {
       if (st.installing || st.checking || st.working) {
         // what is happening shows in the status text
       } else if (a.installed && st.signedIn) {
-        btn('Use', 'ghost', async () => { closeSettings(); await useAgent(a); });
+        if (!window.SETUP_WINDOW) btn('Use', 'ghost', async () => { closeSettings(); await useAgent(a); });
         btn('Check again', 'ghost', () => check(a, true));
       } else {
         btn('Sign in', 'primary', () => signInTo(a));
@@ -180,12 +182,14 @@ function renderAccounts(box) {
     draw();
     const r = await api.acpSignIn(a.id);
     if (r && r.terminal) {
-      accountState[a.id] = { signedIn: false, problem: '' };
-      await runInTerminal(r.terminal);
-      notice(`${a.name} is signing in from the terminal. Follow its steps, then open Settings > Accounts to confirm.`);
+      const when = await runInTerminal(r.terminal);
+      accountState[a.id] = when === 'later' ? { working: 'Sign-in opens when Spark starts', later: true } : { signedIn: false, problem: '' };
+      draw();
+      if (when === 'now') notice(`${a.name} is signing in from the terminal. Follow its steps, then open Settings > Accounts to confirm.`);
       return;
     }
     accountState[a.id] = { signedIn: true };
+    if (window.SETUP_WINDOW) rememberAgentMode(`agent:${a.id}`); // start the editor on the account just linked
     draw();
   };
   const check = async (a, force) => {
@@ -670,13 +674,22 @@ function showWizard(step = 'check') {
   } else {
     box.classList.add('wsplit');
     const intro = el('div', 'wintro');
-    intro.append(el('div', 'wtitle', 'Connect a cloud provider'));
-    intro.append(el('p', 'muted', 'Pick a provider, paste a key, and choose a model. You can change this any time in Settings.'));
+    intro.append(el('div', 'wtitle', 'Connect your AI'));
+    intro.append(el('p', 'muted', 'Sign in with a plan you already pay for, or paste an API key. You can change this any time in Settings.'));
+    const signNote = el('div', 'wfound');
+    signNote.append(el('div', 'wfound-label', 'Signing in'));
+    signNote.append(el('div', 'wfound-note', 'Sign-in happens on each maker\'s own page. Spark never sees or stores your login.'));
+    intro.append(signNote);
     const found = el('div', 'wfound');
     found.append(el('div', 'wfound-label', cloudInfo.secureStorage ? 'Keys stay on this computer' : 'No secure storage here'));
     found.append(el('div', 'wfound-note', cloudInfo.secureStorage ? 'Stored in this computer\'s secure storage and sent only to the provider you choose.' : 'Keys you enter are kept only until you close Spark.'));
     intro.append(found);
     const side = el('div', 'wside');
+    side.append(el('div', 'wsection', 'Sign in with your plan'));
+    const accounts = el('div');
+    side.append(accounts);
+    renderAccounts(accounts, true);
+    side.append(el('div', 'wsection', 'Or use an API key'));
     const list = el('div', 'plist');
     side.append(list);
     renderProviders(list);
@@ -734,6 +747,11 @@ async function initCloud() {
   showUpdate(cloudInfo.update);
 
   if (!cloudInfo.settings.setupDone) showWizard();
+  else if (cloudInfo.settings.pendingSignIn) {
+    const command = cloudInfo.settings.pendingSignIn;
+    cloudInfo = await api.settingsSet({ pendingSignIn: '' });
+    setTimeout(async () => { await runInTerminal(command); notice('Finish signing in from the terminal below, then check Settings > Accounts.'); }, 1500);
+  }
 
 }
 

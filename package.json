@@ -1,6 +1,6 @@
 {
   "name": "spark-ide",
-  "version": "0.15.2",
+  "version": "0.15.3",
   "description": "A minimal code editor with an AI assistant that runs on your own computer or with a cloud model",
   "main": "main.js",
   "private": true,

@@ -783,7 +783,8 @@ function registerIpc() {
     if (typeof p.customBaseUrl === 'string') next.customBaseUrl = p.customBaseUrl.trim().slice(0, 300);
     if (typeof p.setupDone === 'boolean') next.setupDone = p.setupDone;
     if (typeof p.cloudNoticeSeen === 'boolean') next.cloudNoticeSeen = p.cloudNoticeSeen;
-    if (typeof p.showAccounts === 'boolean') next.showAccounts = p.showAccounts; // open Settings > Accounts once, after setup installed agents
+    // A sign-in that needs the terminal, started in setup: only an agent's own login command is accepted.
+    if (typeof p.pendingSignIn === 'string') next.pendingSignIn = Object.values(acp.AGENTS).some((a) => a.login === p.pendingSignIn) ? p.pendingSignIn : '';
     saveState({ settings: next });
     if (next.theme !== before.theme) applyTitlebar(next.theme);
     if (next.localModels !== before.localModels || next.localAutocomplete !== before.localAutocomplete || next.localSet !== before.localSet) {
