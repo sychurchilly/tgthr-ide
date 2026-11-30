@@ -487,7 +487,10 @@ function initFeatures() {
   window.addEventListener('mousedown', (e) => { if (!$('ctx').hidden && !(e.target instanceof Element && e.target.closest('#ctx'))) hideMenu(); }, true);
   window.addEventListener('blur', hideMenu);
   $('tree').addEventListener('contextmenu', (e) => { if (!(e.target instanceof Element && e.target.closest('.row'))) showTreeMenu(e, null); });
-  $('new-file').onclick = () => newItem('', false);
+  $('new-file').onclick = (e) => showMenu({ preventDefault: () => e.preventDefault(), clientX: $('new-file').getBoundingClientRect().left, clientY: $('new-file').getBoundingClientRect().bottom + 4 }, [
+    { label: 'New file…', run: () => newItem('', false) },
+    { label: 'New folder…', run: () => newItem('', true) },
+  ]);
 
   // @-mentions: registered in the capture phase so it sees keys before the chat box sends on Enter.
   const input = $('input');

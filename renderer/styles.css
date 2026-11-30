@@ -837,3 +837,13 @@ body.theme-light .dlg-back { background: rgba(30, 40, 60, 0.3); }
 .mm-detail { flex: 1; min-width: 0; text-align: right; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mm-more { margin-top: 4px; padding-left: 26px; color: var(--muted); border-top: 1px solid var(--border); border-radius: 0 0 6px 6px; }
 #model-chip.cloud::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
+
+/* ---------- files header: location, then "New File or Folder" ---------- */
+#project-head { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 10px 8px 8px; }
+.ph-row { display: flex; align-items: center; gap: 2px; width: 100%; min-width: 0; min-height: 26px; }
+.ph-row #close-project { flex: none; color: var(--muted); }
+.ph-path { flex: 1; min-width: 0; padding: 3px 6px; border: 0; border-radius: 5px; background: none; color: var(--text); font: 12px var(--mono); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; cursor: pointer; }
+.ph-path:hover { background: var(--hover); }
+.ph-link { margin-left: 2px; padding: 3px 6px; border: 0; border-radius: 5px; background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.ph-link:hover { color: var(--accent); background: none; }
+#tree { padding-top: 2px; }

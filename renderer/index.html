@@ -17,14 +17,13 @@
 
   <div id="main">
     <aside id="sidebar">
-      <div class="pane-head">
-        <span>Files</span>
-        <span>
-          <button id="reveal-folder" class="ghost icon" title="Show this project in File Explorer" aria-label="Show this project in File Explorer" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></button>
-          <button id="new-file" class="ghost icon" title="New file" aria-label="New file" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6"/><path d="M12 18v-6"/></svg></button>
+      <div id="project-head">
+        <div class="ph-row">
           <button id="close-project" class="ghost icon" title="Close this project (Ctrl+Shift+W)" aria-label="Close this project" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
-          <button id="open-folder" class="ghost icon" title="Open a different folder (Ctrl+O)" aria-label="Open a different folder"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg></button>
-        </span>
+          <button id="reveal-folder" class="ph-path" hidden></button>
+        </div>
+        <button id="new-file" class="ph-link" title="Create a file or a folder in this project" hidden>New File or Folder</button>
+        <button id="open-folder" class="ph-link" title="Open a folder as a project (Ctrl+O)" hidden>Open a Folder</button>
       </div>
       <div id="tree"></div>
     </aside>

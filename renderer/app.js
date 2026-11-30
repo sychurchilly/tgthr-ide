@@ -615,10 +615,14 @@ async function applyState(state) {
   hasFolder = !!state.root;
   atHome = !!state.home;
   $('project-name').textContent = state.name || '';
-  $('project-name').hidden = !hasFolder || atHome; // Spark's own folder is not a project
-  $('close-project').hidden = !hasFolder || atHome;
-  $('reveal-folder').hidden = !hasFolder;
+  $('project-name').hidden = true; // the title bar shows only the product name; the folder is shown above the files
+  $('close-project').hidden = !hasFolder || atHome; // Spark's own folder is not a project to close
+  const where = $('reveal-folder');
+  where.hidden = !hasFolder;
+  where.textContent = hasFolder ? `\u200e${state.root}` : ''; // the mark keeps a path that is cut short reading left to right
+  where.title = hasFolder ? `${state.root}\nClick to open this folder` : '';
   $('new-file').hidden = !hasFolder;
+  $('open-folder').hidden = hasFolder && !atHome; // offered while no project is open
   if (typeof renderRecents === 'function') renderRecents();
   document.title = state.name ? `${state.name} — Spark` : 'Spark';
   $('welcome-text').textContent = !hasFolder ? 'Open a folder to start.' : atHome ? 'No project is open. Open a folder, or ask the assistant on the right.' : 'Pick a file on the left, or ask the assistant on the right.';
