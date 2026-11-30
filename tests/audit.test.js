@@ -173,6 +173,21 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     check('rename then Undo: the renamed file is restored, no stray copy', fs.readFileSync(path.join(dir, 'b.txt'), 'utf8') === 'one\n' && !fs.existsSync(path.join(dir, 'a.txt')));
   }
 
+  // 11. Spark keeps its own sign-ins: nothing already on the computer counts, and a new installation clears them.
+  {
+    const base = tmp('acct');
+    acp.configure({ agentsDir: path.join(base, 'agents'), runtime: process.execPath, npmCli: '' });
+    process.env.ANTHROPIC_API_KEY = 'x'; process.env.OPENAI_API_KEY = 'x';
+    const env = acp.agentEnv();
+    delete process.env.ANTHROPIC_API_KEY; delete process.env.OPENAI_API_KEY;
+    const own = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'KIMI_CODE_HOME'].every((k) => String(env[k] || '').startsWith(path.join(base, 'accounts')));
+    check('sign-ins: each agent is pointed at a folder of Spark\'s own', own);
+    check('sign-ins: keys in the environment are not passed on', !env.ANTHROPIC_API_KEY && !env.OPENAI_API_KEY);
+    fs.writeFileSync(path.join(base, 'accounts', 'claude', 'marker'), '1');
+    acp.forgetAccounts();
+    check('new installation: earlier sign-ins are cleared', !fs.existsSync(path.join(base, 'accounts')));
+  }
+
   console.log(results.join('\n'));
   const failed = results.filter((r) => r.startsWith('FAIL')).length;
   console.log(`\n${results.length - failed} passed, ${failed} failed`);

@@ -66,7 +66,7 @@ function startTerm(cols, rows) {
     rows: Math.max(1, rows | 0) || 24,
     cwd: ws ? ws.root : app.getPath('home'),
     // The agents Spark installed can be run by name here (for example "claude auth login").
-    env: { ...process.env, PATH: `${acp.launcherDir()}${path.delimiter}${process.env.PATH || process.env.Path || ''}` },
+    env: acp.agentEnv({ PATH: `${acp.launcherDir()}${path.delimiter}${process.env.PATH || process.env.Path || ''}` }),
   });
   term = p;
   p.onData((d) => { if (term === p) toWindow('term:data', d); });
@@ -666,7 +666,7 @@ function registerIpc() {
     const c = acp.cliCommand(spec.signIn.cli);
     if (!c) throw new Error(`${spec.name} is still being installed. Try again in a moment.`);
     const args = [...c.args, ...spec.signIn.args];
-    const env = { ...process.env, ...c.env, PATH: `${acp.launcherDir()}${path.delimiter}${process.env.PATH || process.env.Path || ''}` };
+    const env = acp.agentEnv({ ...c.env, PATH: `${acp.launcherDir()}${path.delimiter}${process.env.PATH || process.env.Path || ''}` });
     const to = e.sender;
     const send = (msg) => { if (!to.isDestroyed()) to.send('signin:event', msg); };
     signText = '';

@@ -59,7 +59,7 @@ No licence has been chosen yet. Until one is added, the code is published for re
 
 ## Installed agents
 
-Spark can hand a request to the coding agent for a plan you already pay for: Claude, ChatGPT / Codex or Kimi. Pick one from the model menu in the message box. Spark starts the program you installed, talks to it with the [Agent Client Protocol](https://agentclientprotocol.com), and shows its messages, edits and permission requests. The agent uses your own account and plan; Spark never sees or stores your login. Changes it makes can be reviewed, kept or undone like any other.
+Spark can hand a request to the coding agent for a plan you already pay for: Claude, ChatGPT / Codex or Kimi. Pick one from the model menu in the message box. Spark starts the program you installed, talks to it with the [Agent Client Protocol](https://agentclientprotocol.com), and shows its messages, edits and permission requests. The agent uses your own account and plan; Spark never sees or stores your login. Spark keeps these sign-ins apart from any the same tools have elsewhere on the computer: a new installation always starts signed out, and you connect each plan yourself. Changes it makes can be reviewed, kept or undone like any other.
 
 ## Opening Spark on macOS and Linux
 

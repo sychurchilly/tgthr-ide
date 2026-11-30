@@ -103,7 +103,7 @@ async function install(file, { shell, appImagePath } = {}) {
     // an antivirus program blocks it, the app must stay open and say so.
     await new Promise((resolve, reject) => {
       let child;
-      try { child = spawn(file, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }); } catch (e) { return reject(new Error(`Windows did not allow the installer to run (${e.message}).`)); }
+      try { child = spawn(file, ['/S', '--force-run', '--updated'], { detached: true, stdio: 'ignore' }); } catch (e) { return reject(new Error(`Windows did not allow the installer to run (${e.message}).`)); }
       child.once('error', (e) => reject(new Error(`Windows did not allow the installer to run (${e.message}). Download it from the release page instead.`)));
       child.once('spawn', () => { child.unref(); resolve(); });
     });

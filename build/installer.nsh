@@ -9,7 +9,11 @@
   DetailPrint "Installing AI agents: Claude, ChatGPT / Codex, Kimi (about 1 GB)."
   DetailPrint "This is a one-time download and can take a few minutes..."
   System::Call 'Kernel32::SetEnvironmentVariable(t "ELECTRON_RUN_AS_NODE", t "1")i'
-  nsExec::ExecToLog '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "$INSTDIR\resources\app\scripts\install-agents.js"'
+  ${if} ${isUpdated}
+    nsExec::ExecToLog '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "$INSTDIR\resources\app\scripts\install-agents.js"'
+  ${else}
+    nsExec::ExecToLog '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "$INSTDIR\resources\app\scripts\install-agents.js" --fresh'
+  ${endIf}
   Pop $0
   ; Remove the setting again so that starting Spark from the installer opens the editor as normal.
   System::Call 'Kernel32::SetEnvironmentVariable(t "ELECTRON_RUN_AS_NODE", p 0)i'

@@ -245,9 +245,8 @@ function renderAccounts(box, bare = false) {
       } else if (a.installed && st.signedIn) {
         if (!window.SETUP_WINDOW) btn('Use', 'ghost', async () => { closeSettings(); await useAgent(a); });
         btn('Sign out', 'ghost', async () => {
-          const shared = a.id === 'claude' ? 'Claude Code' : a.id === 'codex' ? 'Codex' : `${a.name}'s own app`;
           const who = st.account && st.account.name ? ` (${st.account.name})` : '';
-          if (!(await uiConfirm({ title: `Sign out of ${a.name}?`, body: [`This signs out the ${a.maker} account${who} on this computer.`, `The login is shared with ${shared}, so that is signed out too. You can sign in again with a different account.`], ok: 'Sign out', danger: true }))) return;
+          if (!(await uiConfirm({ title: `Sign out of ${a.name}?`, body: [`This signs Spark out of the ${a.maker} account${who}.`, 'You can sign in again, with the same account or a different one.'], ok: 'Sign out', danger: true }))) return;
           accountState[a.id] = { working: 'Signing out…' };
           draw();
           accountState[a.id] = await api.acpSignOut(a.id);

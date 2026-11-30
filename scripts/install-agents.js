@@ -18,6 +18,9 @@ function dataDir() {
 
 (async () => {
   acp.configure({ agentsDir: path.join(dataDir(), 'agents'), runtime: process.execPath, npmCli: path.join(__dirname, '..', 'node_modules', 'npm', 'bin', 'npm-cli.js') });
+  // A new installation starts signed out: nobody is signed in to a plan until they choose to be.
+  // (An update from inside Spark keeps the sign-ins.)
+  if (process.argv.includes('--fresh')) { acp.forgetAccounts(); console.log('Sign-ins cleared: plans are connected from inside Spark.'); }
   acp.removeRetired();
   const todo = acp.missingAgents();
   if (!todo.length) { console.log('AI agents are already installed.'); try { acp.writeLaunchers(); } catch { /* fine */ } return; }

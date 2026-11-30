@@ -16,6 +16,35 @@ const home = { dir: '', runtime: process.execPath, npmCli: '' };
 const QUIET = path.join(__dirname, 'scripts', 'quiet.js');
 function configure({ agentsDir, runtime, npmCli }) { home.dir = agentsDir; if (runtime) home.runtime = runtime; home.npmCli = npmCli || ''; }
 
+// ----- Spark's own sign-ins -----
+// Each agent is told to keep its settings and its sign-in in a folder that belongs to Spark, so a
+// sign-in made elsewhere on the computer (the same tool in a terminal, another editor) is never
+// picked up: the person signs in from Spark, once per installation. Spark only names the folder;
+// what the tool stores inside it is the tool's own business and Spark never opens it.
+const accountsDir = () => (home.dir ? path.join(path.dirname(home.dir), 'accounts') : '');
+const ACCOUNT_VARS = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', kimi: 'KIMI_CODE_HOME' };
+// Keys and tokens in the environment would also count as "signed in" without anyone choosing to.
+const BORROWED = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'KIMI_API_KEY', 'MOONSHOT_API_KEY'];
+function agentEnv(extra = {}) {
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (BORROWED.includes(k.toUpperCase())) delete env[k];
+  const base = accountsDir();
+  if (base) {
+    for (const [id, name] of Object.entries(ACCOUNT_VARS)) {
+      const dir = path.join(base, id);
+      try { require('fs').mkdirSync(dir, { recursive: true }); } catch { /* the tool reports it if it cannot write there */ }
+      env[name] = dir;
+    }
+  }
+  return { ...env, ...extra };
+}
+// A fresh installation starts signed out of everything.
+function forgetAccounts() {
+  const base = accountsDir();
+  if (!base) return false;
+  try { require('fs').rmSync(base, { recursive: true, force: true }); return true; } catch { return false; }
+}
+
 // Each agent: the official package Spark installs, the program inside it that speaks the protocol,
 // and roughly how much it downloads.
 const AGENTS = {
@@ -172,7 +201,7 @@ class AcpAgent {
     if (!c) throw new Error(`${this.spec.name} is not installed. Open Settings > Accounts and choose Install.`);
     this.child = spawn(c.cmd, c.args, {
       cwd: this.root,
-      env: { ...process.env, ...(c.env || {}) },
+      env: agentEnv(c.env || {}),
       shell: c.shell, // tools found on the computer are .cmd files on Windows; Spark's own copies are started directly
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -649,11 +678,11 @@ function runCli(cli, args, timeoutMs = 45000) {
     const done = (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout || ''}${stderr || ''}` });
     const c = cliCommand(cli);
     // Spark's own copy is started directly, so odd characters in the user's folder name cannot break it.
-    if (c) return execFile(c.cmd, [...c.args, ...args], { windowsHide: true, timeout: timeoutMs, env: { ...process.env, ...c.env } }, done);
+    if (c) return execFile(c.cmd, [...c.args, ...args], { windowsHide: true, timeout: timeoutMs, env: agentEnv(c.env) }, done);
     const file = which(cli);
     if (!file) return resolve({ ok: false, out: '' });
-    if (process.platform === 'win32') execFile('cmd.exe', ['/d', '/c', file, ...args], { windowsHide: true, timeout: timeoutMs }, done);
-    else execFile(file, args, { timeout: timeoutMs }, done);
+    if (process.platform === 'win32') execFile('cmd.exe', ['/d', '/c', file, ...args], { windowsHide: true, timeout: timeoutMs, env: agentEnv() }, done);
+    else execFile(file, args, { timeout: timeoutMs, env: agentEnv() }, done);
   });
 }
 
@@ -677,8 +706,8 @@ async function accountInfo(id) {
   return null; // Kimi does not say which account is signed in
 }
 
-// Sign an agent out with its own command. This is the tool's stored login, shared with that tool
-// when it is used outside Spark.
+// Sign an agent out with its own command. This is the sign-in made from Spark; the same tool used
+// outside Spark has its own and is not touched.
 async function signOut(id, cwd, version) {
   if (id === 'claude') { await runCli('claude', ['auth', 'logout']); return true; }
   if (id === 'codex') { await runCli('codex', ['logout']); return true; }
@@ -759,4 +788,4 @@ function disposeAll() { for (const a of running.values()) a.dispose(); running.c
 // The user saved a file themselves while a request was running: do not count it as the agent's change.
 function userSaved(root, rel) { for (const a of running.values()) if (a.root === root && a.turn) a.userSaved(rel); }
 
-module.exports = { AGENTS, configure, listAgents, getAgent, disposeAll, accountStatus, signIn, installAgent, removeAgent, launcherDir, missingAgents, installMissing, removeRetired, writeLaunchers, accountInfo, signOut, cliCommand, userSaved, cancelSignIn };
+module.exports = { AGENTS, configure, listAgents, getAgent, disposeAll, accountStatus, signIn, installAgent, removeAgent, launcherDir, agentEnv, forgetAccounts, missingAgents, installMissing, removeRetired, writeLaunchers, accountInfo, signOut, cliCommand, userSaved, cancelSignIn };
