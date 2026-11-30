@@ -40,4 +40,28 @@ function uiConfirm({ title, body = '', ok = 'OK', cancel = 'Cancel', danger = fa
   });
 }
 
+// Show a block of text, such as a command's output, with a Close button.
+function uiShow({ title, text = '', close = 'Close' }) {
+  return new Promise((resolve) => {
+    const make = (tag, cls, t) => { const n = document.createElement(tag); if (cls) n.className = cls; if (t !== undefined) n.textContent = t; return n; };
+    const back = make('div', 'dlg-back');
+    const box = make('div', 'dlg dlg-wide');
+    box.setAttribute('role', 'dialog');
+    box.append(make('div', 'dlg-title', title), make('pre', 'dlg-pre', text || '(no output)'));
+    const actions = make('div', 'dlg-actions');
+    const b = make('button', 'primary', close);
+    actions.append(b);
+    box.append(actions);
+    back.append(box);
+    const done = () => { window.removeEventListener('keydown', onKey, true); back.remove(); resolve(); };
+    const onKey = (e) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(); } };
+    window.addEventListener('keydown', onKey, true);
+    b.onclick = done;
+    back.addEventListener('mousedown', (e) => { if (e.target === back) done(); });
+    document.body.append(back);
+    b.focus();
+  });
+}
+
 window.uiConfirm = uiConfirm;
+window.uiShow = uiShow;

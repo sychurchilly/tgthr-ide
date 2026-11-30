@@ -34,8 +34,8 @@
       <div id="review-bar" hidden>
         <span id="review-title"></span>
         <span class="spacer"></span>
-        <button id="review-reject" class="ghost">Undo change</button>
-        <button id="review-accept" class="primary">Keep</button>
+        <button id="review-reject" class="ghost">Undo all</button>
+        <button id="review-accept" class="ghost keep">Keep all</button>
         <button id="review-close" class="ghost" title="Close review">Close</button>
       </div>
       <div id="work-row">
@@ -131,8 +131,10 @@
         </div>
       </div>
       <div id="activity" hidden>
-        <div class="act-row"><i class="act-icon"></i><span id="activity-text"></span><span id="activity-speed" hidden></span><span id="activity-time"></span><button id="activity-toggle" class="ghost" hidden></button></div>
+        <div class="act-row"><i class="act-icon"></i><span id="activity-text"></span><span id="activity-speed" hidden></span><span id="activity-time"></span><button id="activity-toggle" class="ghost" hidden></button><button id="plan-toggle" class="ghost icon" title="Show or hide the plan" aria-label="Show or hide the plan" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
         <div id="activity-note" hidden></div>
+        <div id="activity-plan" hidden></div>
+        <div id="activity-check" hidden></div>
       </div>
       <div id="changes" hidden>
         <div class="changes-head">

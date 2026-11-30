@@ -76,6 +76,10 @@ contextBridge.exposeInMainWorld('spark', {
   updateCancel: call('update:cancel'),
   updateInstall: call('update:install'),
   onUpdateStatus: (cb) => ipcRenderer.on('update:status', (_e, s) => cb(s)),
+  changeSetOriginal: call('changes:setOriginal'),
+  checkGet: call('check:get'),
+  checkSet: call('check:set'),
+  checkRun: call('check:run'),
   setupFinish: call('setup:finish'),
   onTermExit: (cb) => ipcRenderer.on('term:exit', () => cb()),
 });

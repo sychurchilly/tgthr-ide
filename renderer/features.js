@@ -54,7 +54,7 @@ function renderPalette() {
   pal.items.forEach((it, i) => {
     const row = el('div', `pitem${i === pal.sel ? ' sel' : ''}`);
     row.append(el('span', 'main', it.main));
-    if (it.sub) row.append(el('span', it.code ? 'code' : 'sub', it.sub));
+    if (it.sub) row.append(el('span', it.code ? 'code' : it.keys ? 'keys' : 'sub', it.sub));
     row.onmousedown = (e) => { e.preventDefault(); pal.sel = i; choosePalette(); };
     list.append(row);
   });
@@ -64,7 +64,13 @@ function renderPalette() {
 async function updatePalette() {
   const mine = pal;
   const q = $('palette-input').value.trim();
-  if (pal.mode === 'files') {
+  if (pal.mode === 'commands') {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    pal.items = commandList().filter((c) => words.every((w) => c.main.toLowerCase().includes(w)));
+    pal.empty = 'No matching command.';
+    pal.sel = 0;
+    renderPalette();
+  } else if (pal.mode === 'files') {
     const files = await projectFiles();
     if (pal !== mine) return;
     pal.items = matchFiles(files, q, 50).map((p) => ({ main: p.split('/').pop(), sub: p, path: p }));
@@ -94,6 +100,7 @@ function choosePalette() {
   const it = pal.items[pal.sel];
   if (!it) return;
   closePalette();
+  if (it.run) { try { Promise.resolve(it.run()).catch((e) => notice(cleanError(e), 'error')); } catch (e) { notice(cleanError(e), 'error'); } return; }
   openFile(it.path).then(() => {
     if (it.line && activePath === it.path) {
       editor.setPosition({ lineNumber: it.line, column: 1 });
@@ -102,6 +109,44 @@ function choosePalette() {
     }
   });
 }
+
+// Every action in Spark, for the command palette (Ctrl+Shift+P). Shortcuts listed are the real ones.
+function commandList() {
+  const click = (id) => () => $(id).click();
+  const mod = api.platform === 'darwin' ? 'Cmd' : 'Ctrl';
+  const k = (s) => s.replace(/Ctrl/g, mod);
+  const list = [
+    ['Go to file', k('Ctrl+P'), () => goToFile()],
+    ['Search in project', k('Ctrl+Shift+F'), () => searchProject()],
+    ['New file', '', () => newItem('', false)],
+    ['New folder', '', () => newItem('', true)],
+    ['Save file', k('Ctrl+S'), () => saveTab(focusedTab())],
+    ['Close file', k('Ctrl+W'), () => { if (activePath) closeTab(activePath); }],
+    ['Open folder', k('Ctrl+O'), () => openFolder()],
+    ['Close project', k('Ctrl+Shift+W'), () => closeProject()],
+    ['Show project in file manager', '', click('reveal-folder')],
+    ['Ask the assistant', k('Ctrl+L'), () => $('input').focus()],
+    ['New chat', '', click('new-chat')],
+    ['Chat history', '', click('history-open')],
+    ['Compact chat', '', () => compactNow()],
+    ['Switch model', '', click('model-chip')],
+    ['Review all changes', '', click('review-all')],
+    ['Keep all changes', '', click('accept-all')],
+    ['Undo all changes', '', click('reject-all')],
+    ['Open project rules', '', click('rules-open')],
+    ['Toggle terminal', k('Ctrl+`'), () => toggleTerminal()],
+    ['Toggle file list', k('Ctrl+B'), () => document.body.classList.toggle('no-sidebar')],
+    ['Toggle preview', '', click('preview-toggle')],
+    ['Toggle auto-save', '', click('autosave-toggle')],
+    ['Run the project check now', '', () => runProjectCheck(true)],
+    ['Settings', k('Ctrl+,'), () => window.__ui.openSettings()],
+    ['Settings: Local models', '', () => window.__ui.openSettings('local')],
+    ['Settings: Cloud providers', '', () => window.__ui.openSettings('cloud')],
+    ['Check for updates', '', () => window.__ui.openSettings('updates')],
+  ];
+  return list.map(([main, sub, run]) => ({ main, sub, keys: true, run }));
+}
+function openCommands() { return openPalette('commands', { title: 'Commands', placeholder: 'Type a command' }); }
 
 function openPalette(mode, { title, value = '', placeholder = '' }) {
   closePalette();
@@ -563,7 +608,8 @@ function initFeatures() {
     if (e.target instanceof Element && e.target.closest('#terminal')) return;
     const k = e.key.toLowerCase();
     const run = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
-    if (k === 'p' && !e.shiftKey) run(goToFile);
+    if (k === 'p' && e.shiftKey) run(openCommands);
+    else if (k === 'p' && !e.shiftKey) run(goToFile);
     else if (k === 'f' && e.shiftKey) run(searchProject);
     else if (k === 'k' && !e.shiftKey) run(startInline);
   }, true);
@@ -808,9 +854,133 @@ const clock = (ms) => {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
 };
 
+let liveText = '';
+let liveWaiting = false;
 function setActivity(text, waiting = false) {
-  $('activity-text').textContent = text;
-  $('activity').classList.toggle('waiting', waiting);
+  liveText = text;
+  liveWaiting = waiting;
+  paintActivity();
+}
+
+// ----- plan: the steps from the improved prompt, ticked off as the coder works -----
+let plan = null; // { steps: [{ text, state: 'todo' | 'doing' | 'done' }] }
+let planOpen = true;
+try { planOpen = localStorage.getItem('spark.plan') !== 'closed'; } catch { /* keep the default */ }
+
+function planFromBrief(text) {
+  const m = /## Steps\n([\s\S]*?)(?:\n## |$)/.exec(String(text || ''));
+  if (!m) return null;
+  const steps = m[1].split('\n').map((l) => /^\d+\.\s+(.+)$/.exec(l.trim())).filter(Boolean).map((x) => ({ text: x[1], state: 'todo' }));
+  if (steps.length < 2) return null; // a one-step plan adds nothing to the status line
+  steps[0].state = 'doing';
+  return { steps };
+}
+
+// Move the plan forward when the coder does something a later step describes. This is a best
+// guess from the file or command involved: the coder does not report which step it is on.
+function planAdvance(e) {
+  if (!plan) return;
+  const from = plan.steps.findIndex((s) => s.state !== 'done');
+  if (from < 0) return;
+  let hit = -1;
+  if (e.type === 'tool' && e.args && e.args.path) {
+    const base = String(e.args.path).split(/[\\/]/).pop().toLowerCase();
+    const writes = e.name === 'edit_file' || e.name === 'write_file';
+    for (let i = from; i < plan.steps.length; i++) {
+      const t = plan.steps[i].text.toLowerCase();
+      if (!t.includes(base)) continue;
+      if (!writes && /^(in |edit|change|replace|update|add|write|create|make|set)\b/.test(t) && i > from) continue; // reading does not start an editing step early
+      hit = i;
+      break;
+    }
+  } else if (e.type === 'cmd') {
+    for (let i = from; i < plan.steps.length; i++) if (/\b(run|test|install|execute|start|build|launch)\b/i.test(plan.steps[i].text)) { hit = i; break; }
+  }
+  if (hit < 0) return;
+  plan.steps.forEach((s, i) => { if (i < hit) s.state = 'done'; });
+  if (plan.steps[hit].state === 'todo') plan.steps[hit].state = 'doing';
+  else if (e.type === 'cmd' || e.name === 'edit_file' || e.name === 'write_file') {
+    // A second action on the step already in progress: treat it as finished and move to the next.
+    plan.steps[hit].state = 'done';
+    if (plan.steps[hit + 1]) plan.steps[hit + 1].state = 'doing';
+  }
+  paintActivity();
+}
+
+function paintActivity() {
+  const running = !!(turn && !turn.outcome);
+  const showPlan = !!plan && running;
+  const done = plan ? plan.steps.filter((s) => s.state === 'done').length : 0;
+  $('activity-text').textContent = showPlan && !liveWaiting ? `Plan · ${done} of ${plan.steps.length}` : liveText;
+  $('activity').classList.toggle('waiting', liveWaiting);
+  const toggle = $('plan-toggle');
+  toggle.hidden = !showPlan;
+  toggle.classList.toggle('closed', !planOpen);
+  const box = $('activity-plan');
+  box.hidden = !showPlan || !planOpen;
+  if (box.hidden) return;
+  box.textContent = '';
+  for (const s of plan.steps) {
+    const row = el('div', `plan-step ${s.state}`);
+    row.append(el('i', 'plan-mark'), el('span', 'plan-text', s.text));
+    if (s.state === 'doing' && liveText && !/^Plan /.test(liveText)) row.append(el('span', 'plan-live', liveText));
+    box.append(row);
+  }
+}
+
+function togglePlan() {
+  planOpen = !planOpen;
+  try { localStorage.setItem('spark.plan', planOpen ? 'open' : 'closed'); } catch { /* not remembered this time */ }
+  paintActivity();
+}
+
+// ----- check: run the project's tests after the assistant changes files -----
+let lastCheck = null;
+function showCheck(state, text, result) {
+  const box = $('activity-check');
+  box.hidden = false;
+  box.className = state;
+  box.textContent = '';
+  box.append(el('i', 'check-mark'), el('span', 'check-text', text));
+  if (!result) return;
+  lastCheck = result;
+  const out = el('button', 'check-link', 'Show output');
+  out.onclick = () => window.uiShow({ title: `${result.command}`, text: result.output });
+  box.append(el('span', 'spacer'), out);
+  if (!result.ok) {
+    const fix = el('button', 'check-link fix', 'Fix it');
+    fix.title = 'Send the failures to the assistant and ask it to fix them';
+    fix.onclick = () => {
+      if (busy) return notice('Wait for the assistant to finish first.');
+      window.__ui.sendText(`The project check failed after your changes. Fix the failures, then run the check again.\n\nCommand: ${result.command}\n\nOutput (end):\n${result.output.slice(-3500)}`);
+    };
+    box.append(fix);
+  }
+}
+function hideCheck() { $('activity-check').hidden = true; }
+
+// asked: true when the user asked for it from the command palette (runs even if automatic checks are off).
+async function runProjectCheck(asked = false) {
+  let c;
+  try { c = await api.checkGet(); } catch { return; }
+  if (!c || !c.command) { if (asked) notice('Spark did not find a test command for this project. Set one in Settings, under Assistant.'); return; }
+  if (!asked && !c.confirmed) {
+    const ok = await window.uiConfirm({
+      title: 'Run checks after changes?',
+      body: [`Spark found this project's check: ${c.command}`, 'It can run each time the assistant changes files and show whether it passed. You can change this in Settings, under Assistant.'],
+      ok: 'Run it',
+      cancel: 'Not for this project',
+    });
+    c = await api.checkSet({ confirmed: true, enabled: ok });
+  }
+  if (!asked && !c.enabled) return;
+  if (busy) return;
+  $('activity').hidden = false;
+  showCheck('running', `Running ${c.command}…`);
+  let r = null;
+  try { r = await api.checkRun(); } catch (e) { showCheck('fail', `Could not run the check: ${cleanError(e)}`); return; }
+  if (!r) return hideCheck();
+  showCheck(r.ok ? 'pass' : 'fail', r.summary, r);
 }
 
 // ----- thinking summary: the model's latest thought, in a line or two under the status line -----
@@ -884,6 +1054,8 @@ function activityBusy(b) {
   const box = $('activity');
   if (b) {
     turn = newTurn();
+    plan = null;
+    hideCheck();
     thought = ''; thoughtOpen = false; drawThought();
     box.hidden = false;
     box.className = 'busy';
@@ -896,6 +1068,8 @@ function activityBusy(b) {
   }
   if (!turn || !turn.outcome) { box.hidden = true; turn = null; return; } // a chat was switched or cleared
   thought = ''; drawThought(); // the finished line replaces the thinking summary
+  const edited = turn.outcome === 'done' && turn.edited.size > 0;
+  if (edited) setTimeout(() => runProjectCheck(false).catch(() => {}), 50);
   const took = clock(turn.ms ?? (Date.now() - actStart));
   const what = turnSummary(turn);
   box.className = turn.outcome;
@@ -920,6 +1094,8 @@ function activityEvent(e) {
   else if (e.type === 'brief_review') setActivity('Waiting for you to review the prompt', true);
   else if (e.type === 'brief') setActivity('Coder is starting…');
   if (e.type === 'speed') showSpeed(e);
+  if (e.type === 'brief') { plan = planFromBrief(e.text); paintActivity(); }
+  if ((e.type === 'tool' && e.phase === 'end' && e.ok !== false) || (e.type === 'cmd' && e.phase === 'end')) planAdvance(e);
   thoughtEvent(e);
   if (e.type === 'token' && e.kind === 'reasoning') return setActivity('Thinking');
   if (turn) {
@@ -1029,4 +1205,4 @@ function toggleThoughts() {
   try { localStorage.setItem('spark.thoughts', thoughtsShown ? 'shown' : 'hidden'); } catch { /* not remembered this time */ }
   drawThought();
 }
-Object.assign(window.__ui, { toggleThoughts, thoughtSummary });
+Object.assign(window.__ui, { toggleThoughts, thoughtSummary, togglePlan, openCommands, runProjectCheck, planFromBrief });

@@ -323,6 +323,8 @@ function loadSession(root) {
     activeId: active.id,
     transcript: active.transcript,
     allow: Array.isArray(data.allow) ? data.allow.filter((c) => typeof c === 'string') : [],
+    // The project's check (tests or similar) to run after the assistant changes files.
+    check: data.check && typeof data.check === 'object' ? { command: String(data.check.command || '').slice(0, 300), enabled: !!data.check.enabled, confirmed: !!data.check.confirmed } : null,
     // Settings saved before version 2 predate auto-send: bring them to the current defaults once.
     ui: { ...emptyUi(), ...(data.ui || {}), ...((data.uiVersion || 0) < 2 ? { review: false, orchestrator: true } : {}) },
   };
@@ -343,7 +345,7 @@ function saveSessionNow() {
     for (const c of session.chats) if (c.id !== chat.id && !recent.has(c.id) && c.agent) c.agent.checkpoints = [];
     const file = sessionFile(ws.root);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const data = { root: ws.root, savedAt: new Date().toISOString(), uiVersion: 2, activeId: session.activeId, chats: session.chats, allow: session.allow, ui: session.ui };
+    const data = { root: ws.root, savedAt: new Date().toISOString(), uiVersion: 2, activeId: session.activeId, chats: session.chats, allow: session.allow, check: session.check || null, ui: session.ui };
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(data));
     fs.renameSync(`${file}.tmp`, file);
   } catch (err) {
@@ -475,6 +477,60 @@ function defaultProjectDir() {
 }
 
 // home: true while working in Spark's own folder, which is what "no project open" means.
+// What to run to check a project, worked out from the files it contains.
+function detectCheck(root) {
+  const has = (f) => fs.existsSync(path.join(root, f));
+  try {
+    if (has('package.json')) {
+      const t = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts || {}).test;
+      if (t && !/no test specified/i.test(t)) return 'npm test';
+    }
+  } catch { /* unreadable package.json: carry on */ }
+  try {
+    const isTest = (f) => /^test_.+\.py$|.+_test\.py$/.test(f);
+    const inTests = has('tests') && fs.statSync(path.join(root, 'tests')).isDirectory() && fs.readdirSync(path.join(root, 'tests')).some(isTest);
+    if (has('pytest.ini') || has('conftest.py') || inTests || fs.readdirSync(root).some(isTest)) return 'python -m pytest -q';
+  } catch { /* carry on */ }
+  if (has('Cargo.toml')) return 'cargo test';
+  if (has('go.mod')) return 'go test ./...';
+  return '';
+}
+
+function checkInfo() {
+  const saved = session.check || {};
+  const detected = detectCheck(ws.root);
+  return { command: saved.command || detected, detected, enabled: !!saved.enabled, confirmed: !!saved.confirmed };
+}
+
+// Counts from the output of common test runners, when they can be read.
+function testCounts(out) {
+  const num = (re) => { const m = re.exec(out); return m ? Number(m[1]) : null; };
+  let passed = null, failed = null, total = null;
+  const jest = /Tests:\s+(.*?)(\d+) total/.exec(out);
+  if (jest) { total = Number(jest[2]); failed = num(/Tests:.*?(\d+) failed/) || 0; passed = num(/Tests:.*?(\d+) passed/) || 0; }
+  else if (/\d+ (passed|failed)(,| in |\s*$)/m.test(out)) { passed = num(/(\d+) passed/) || 0; failed = (num(/(\d+) failed/) || 0) + (num(/(\d+) errors?\b/) || 0); total = passed + failed; }
+  else if (/^[#ℹ] pass \d+/m.test(out)) { passed = num(/^[#ℹ] pass (\d+)/m) || 0; failed = num(/^[#ℹ] fail (\d+)/m) || 0; total = passed + failed; }
+  else if (/test result:/.test(out)) { passed = 0; failed = 0; for (const m of out.matchAll(/test result: \w+\. (\d+) passed; (\d+) failed/g)) { passed += Number(m[1]); failed += Number(m[2]); } total = passed + failed; }
+  return total ? { passed, failed, total } : null;
+}
+
+function runCheck(command, cwd) {
+  const { exec } = require('child_process');
+  return new Promise((resolve) => {
+    const started = Date.now();
+    exec(command, { cwd, timeout: 180000, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1' } }, (err, stdout, stderr) => {
+      const output = `${stdout || ''}${stderr ? `\n${stderr}` : ''}`.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
+      const timedOut = !!(err && err.killed);
+      const ok = !err;
+      const n = testCounts(output);
+      const summary = timedOut ? 'Check timed out after 3 minutes'
+        : ok ? (n ? `Tests passed, ${n.passed} of ${n.total}` : 'Check passed')
+          : (n && n.failed ? `Tests failed, ${n.failed} of ${n.total}` : 'Check failed');
+      resolve({ ok, command, summary, output: output.slice(-12000), ms: Date.now() - started });
+    });
+  });
+}
+
 const publicState = () => (ws ? { root: ws.root, name: ws.name, home: path.resolve(ws.root) === path.resolve(defaultProjectDir()) } : { root: null, name: null, home: false });
 const need = () => { if (!ws) throw new Error('Open a folder first.'); };
 
@@ -645,6 +701,27 @@ function registerIpc() {
 
   ipcMain.handle('changes:list', () => (agent ? agent.listChanges() : []));
   ipcMain.handle('changes:get', (_e, rel) => agent?.getChange(rel) || null);
+  ipcMain.handle('changes:setOriginal', (_e, rel, text) => { const ok = agent ? agent.setOriginal(String(rel), String(text)) : false; saveSoon(); return ok; });
+
+  // ----- project check: run the project's tests after the assistant changes files -----
+  ipcMain.handle('check:get', () => (session && ws ? checkInfo() : null));
+  ipcMain.handle('check:set', (_e, patch) => {
+    if (!session || !ws) return null;
+    const cur = checkInfo();
+    const p = patch && typeof patch === 'object' ? patch : {};
+    session.check = {
+      command: typeof p.command === 'string' ? p.command.trim().slice(0, 300) : cur.command,
+      enabled: typeof p.enabled === 'boolean' ? p.enabled : cur.enabled,
+      confirmed: typeof p.confirmed === 'boolean' ? p.confirmed : cur.confirmed,
+    };
+    saveSoon();
+    return checkInfo();
+  });
+  ipcMain.handle('check:run', () => {
+    const c = session && ws ? checkInfo() : null;
+    if (!c || !c.command) return null;
+    return runCheck(c.command, ws.root);
+  });
   ipcMain.handle('changes:keep', (_e, rel) => { agent?.keepChange(rel || null); saveSoon(); });
   ipcMain.handle('changes:undo', async (_e, rel) => { need(); const r = await agent.undoChange(rel || null); saveSoon(); return r; });
 

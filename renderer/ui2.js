@@ -248,6 +248,21 @@ async function openSettings(page) {
     body.append(field('Classifier', 'Rewrites your message into a clearer prompt before the coder sees it. Local models only.', mirrorBox('use-orch')));
     body.append(field('Review prompts', 'Show each improved prompt for editing before it is sent.', mirrorBox('use-review')));
     body.append(field('Think', 'Let the classifier reason first. Slower.', mirrorBox('think')));
+    let chk = null;
+    try { chk = await api.checkGet(); } catch { /* no project */ }
+    if (chk) {
+      section('Checks');
+      const on = el('input');
+      on.type = 'checkbox'; on.checked = !!chk.enabled;
+      on.onchange = async () => { chk = await api.checkSet({ enabled: on.checked, confirmed: true }); };
+      body.append(field('Run checks after changes', 'After the assistant changes files, run the command below and show whether it passed.', on));
+      const cmd = el('input');
+      cmd.type = 'text'; cmd.spellcheck = false; cmd.className = 'swide';
+      cmd.value = chk.command || '';
+      cmd.placeholder = chk.detected || 'for example: npm test';
+      cmd.onchange = async () => { chk = await api.checkSet({ command: cmd.value }); cmd.value = chk.command || ''; };
+      body.append(field('Command', chk.detected ? `Found in this project: ${chk.detected}` : 'Spark did not find a test command in this project. Type one to use.', cmd));
+    }
   } else if (settingsPage === 'local') {
     renderLocalSettings(body);
   } else if (settingsPage === 'cloud') {

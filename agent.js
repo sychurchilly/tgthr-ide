@@ -469,6 +469,14 @@ class Agent {
     try { now = await this.ws.readText(rel); } catch { /* file was removed by hand */ }
     return { original: c.original, proposed: now };
   }
+  // Keep one part of a change: the remembered "before" text takes that part, so it no longer counts as a difference.
+  setOriginal(rel, text) {
+    const c = this.pending.get(rel);
+    if (!c) return false;
+    c.original = String(text);
+    this.emit({ type: 'changes', files: this.listChanges() });
+    return true;
+  }
   // Keep: stop tracking the change (the file stays as the agent left it).
   keepChange(rel) {
     if (rel) this.pending.delete(rel); else this.pending.clear();

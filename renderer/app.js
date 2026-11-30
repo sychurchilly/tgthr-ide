@@ -81,7 +81,8 @@ function initEditor() {
     inlineSuggest: { enabled: true },
   };
   editor = monaco.editor.create($('editor'), { ...common, model: null });
-  diffEditor = monaco.editor.createDiffEditor($('diff'), { ...common, readOnly: true, renderSideBySide: true, originalEditable: false });
+  diffEditor = monaco.editor.createDiffEditor($('diff'), { ...common, readOnly: true, renderSideBySide: false, originalEditable: false, renderOverviewRuler: false });
+  diffEditor.onDidUpdateDiff(() => drawHunks());
   // TypeScript/JavaScript checking: understand JSX, and report syntax errors only. Without the
   // project's own type information, deeper checks would underline nearly every line.
   for (const d of [monaco.languages.typescript.typescriptDefaults, monaco.languages.typescript.javascriptDefaults]) {
@@ -911,14 +912,85 @@ async function openReview(path) {
   const modified = monaco.editor.createModel(c.proposed, undefined, monaco.Uri.parse(`review-b-${stamp}:///${encodeURI(path)}`));
   diffEditor.setModel({ original, modified });
   review = { path, original, modified };
+  review.isNew = c.original === null;
   $('review-title').textContent = `${c.original === null ? 'New file' : 'Changes'} · ${path}`;
   showCenter('diff');
   renderTabs();
   setChanges(pendingChanges);
 }
 
+// ----- one Keep / Undo beside each separate change in the file being reviewed -----
+let hunkWidgets = [];
+function clearHunks() {
+  const ed = diffEditor.getModifiedEditor();
+  for (const w of hunkWidgets) ed.removeContentWidget(w);
+  hunkWidgets = [];
+}
+function drawHunks() {
+  clearHunks();
+  if (!review) return;
+  const changes = diffEditor.getLineChanges() || [];
+  const ed = diffEditor.getModifiedEditor();
+  const model = ed.getModel();
+  if (!model) return;
+  $('review-title').textContent = `${changes.length} change${changes.length === 1 ? '' : 's'} · ${review.path}${review.isNew ? ' (new file)' : ''}`;
+  const stamp = Date.now();
+  changes.forEach((ch, i) => {
+    const line = Math.min(model.getLineCount(), Math.max(1, ch.modifiedStartLineNumber));
+    const node = el('div', 'hunk-actions');
+    const undo = el('button', null, 'Undo');
+    const keep = el('button', 'keep', 'Keep');
+    undo.title = 'Put this part back to how it was';
+    keep.title = 'Keep this part';
+    const act = (isKeep) => (e) => { e.preventDefault(); e.stopPropagation(); applyHunk(ch, isKeep, changes.length).catch((err) => notice(cleanError(err), 'error')); };
+    undo.onmousedown = act(false);
+    keep.onmousedown = act(true);
+    node.append(undo, keep);
+    const w = {
+      getId: () => `hunk-${stamp}-${i}`,
+      getDomNode: () => node,
+      getPosition: () => ({ position: { lineNumber: line, column: model.getLineMaxColumn(line) }, preference: [monaco.editor.ContentWidgetPositionPreference.EXACT] }),
+    };
+    ed.addContentWidget(w);
+    hunkWidgets.push(w);
+  });
+}
+
+// Keep or undo one change. Keeping folds it into the remembered "before" text; undoing puts the old lines back in the file.
+async function applyHunk(ch, keep, count) {
+  const r = review;
+  if (!r) return;
+  // The only change to a brand-new file: undoing it removes the file, as Undo all does.
+  if (!keep && r.isNew && count === 1) return undoChange(r.path);
+  const O = r.original.getLinesContent();
+  const M = r.modified.getLinesContent();
+  const oldLines = ch.originalEndLineNumber ? O.slice(ch.originalStartLineNumber - 1, ch.originalEndLineNumber) : [];
+  const newLines = ch.modifiedEndLineNumber ? M.slice(ch.modifiedStartLineNumber - 1, ch.modifiedEndLineNumber) : [];
+  if (keep) {
+    const at = ch.originalEndLineNumber ? ch.originalStartLineNumber - 1 : ch.originalStartLineNumber; // an insertion goes after that line
+    O.splice(at, oldLines.length, ...newLines);
+    await api.changeSetOriginal(r.path, O.join(r.modified.getEOL()));
+  } else {
+    const at = ch.modifiedEndLineNumber ? ch.modifiedStartLineNumber - 1 : ch.modifiedStartLineNumber;
+    M.splice(at, newLines.length, ...oldLines);
+    const text = M.join(r.modified.getEOL());
+    await api.writeFile(r.path, text);
+    const t = tabs.get(r.path);
+    if (t) { t.model.setValue(text); t.saved = t.model.getAlternativeVersionId(); renderTabs(); }
+  }
+  const c = await api.changeGet(r.path);
+  if (!c || (c.original ?? '').replace(/\r\n/g, '\n') === c.proposed.replace(/\r\n/g, '\n')) {
+    await api.changeKeep(r.path); // nothing left to decide in this file
+    closeReview(true);
+    setChanges(await api.changesList());
+    return;
+  }
+  await openReview(r.path);
+}
+
 function closeReview(restore) {
   if (!review) return;
+  clearHunks();
   diffEditor.setModel(null);
   review.original.dispose();
   review.modified.dispose();
@@ -1017,6 +1089,7 @@ async function start() {
   $('welcome-open').onclick = openFolder;
   $('send').onclick = sendMessage;
   $('activity-toggle').onclick = () => window.__ui.toggleThoughts();
+  $('plan-toggle').onclick = () => window.__ui.togglePlan();
   $('stop').onclick = () => api.agentStop();
   $('new-chat').onclick = async () => {
     try { await api.agentReset(); } catch (e) { return notice(cleanError(e), 'error'); }
