@@ -23,7 +23,7 @@ const AGENTS = {
     needs: ['claude', 'npx'],
     command: (found) => ({ cmd: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'], env: { CLAUDE_CODE_EXECUTABLE: found.claude } }),
     install: 'npm install -g @anthropic-ai/claude-code',
-    login: 'claude auth login',
+    login: 'claude auth login', signIn: { cli: 'claude', args: ['auth', 'login'] },
     installUrl: 'https://claude.com/product/claude-code',
     loginHint: 'Run "claude" in the terminal and sign in with your Claude account, then send your message again.',
     sendsTo: 'Anthropic',
@@ -35,19 +35,9 @@ const AGENTS = {
     command: () => ({ cmd: 'npx', args: ['-y', '@agentclientprotocol/codex-acp'] }),
     install: '',
     installUrl: 'https://nodejs.org',
-    login: 'codex login',
+    login: 'codex login', signIn: { cli: 'codex', args: ['login'] },
     loginHint: 'Run "npx -y @openai/codex login" in the terminal and sign in with ChatGPT, then send your message again.',
     sendsTo: 'OpenAI',
-  },
-  gemini: {
-    name: 'Gemini', plan: 'Google account', maker: 'Google',
-    packages: ['@google/gemini-cli'], entry: ['@google/gemini-cli', 'gemini'], args: ['--acp'], approxMB: 130, cli: 'gemini',
-    needs: ['gemini'],
-    command: () => ({ cmd: 'gemini', args: ['--acp'] }),
-    install: 'npm install -g @google/gemini-cli',
-    login: 'gemini',
-    loginHint: 'Run "gemini" in the terminal and sign in with your Google account, then send your message again.',
-    sendsTo: 'Google',
   },
   kimi: {
     name: 'Kimi', plan: 'Moonshot AI account', maker: 'Moonshot AI',
@@ -56,7 +46,7 @@ const AGENTS = {
     command: () => ({ cmd: 'kimi', args: ['acp'] }),
     install: '',
     installUrl: 'https://www.kimi.com/code/docs/en/',
-    login: 'kimi',
+    login: 'kimi login', signIn: { cli: 'kimi', args: ['login'] },
     loginHint: 'Run "kimi" in the terminal and use /login, then send your message again.',
     sendsTo: 'Moonshot AI',
   },
@@ -66,7 +56,7 @@ const AGENTS = {
     needs: ['qwen'],
     command: () => ({ cmd: 'qwen', args: ['--acp'] }),
     install: 'npm install -g @qwen-code/qwen-code',
-    login: 'qwen',
+    login: 'qwen', signIn: { cli: 'qwen', args: [], type: '/auth\r' }, // Qwen signs in from inside its own screen
     loginHint: 'Run "qwen" in the terminal and use /auth to sign in, then send your message again.',
     sendsTo: 'Alibaba',
   },
@@ -281,7 +271,7 @@ class AcpAgent {
   async writeFile({ path: p, content }) {
     const rel = this.inProject(p);
     if (!rel) throw new Error('Spark only lets agents write files inside the open project.');
-    if (this.turn) await this.turn.beforeChange(rel);
+    if (this.turn) await this.turn.beforeChange(rel, this.before(rel));
     const abs = path.join(this.root, rel);
     await fsp.mkdir(path.dirname(abs), { recursive: true });
     await fsp.writeFile(abs, String(content ?? ''), 'utf8');
@@ -326,13 +316,22 @@ class AcpAgent {
     }
   }
 
+  // What a file held when this request started. undefined means "not known from the record".
+  before(rel, hint) {
+    const base = this.baseline;
+    if (!base) return hint;
+    const was = base.get(rel);
+    if (was) return was.text !== null ? was.text : hint;            // too large to have been kept: fall back
+    return base.size < BASE_MAX_FILES ? null : hint;                // not there at the start: the agent created it
+  }
+
   async onPermission({ toolCall, options }) {
     const opts = Array.isArray(options) ? options : [];
     const pick = (kinds) => { for (const k of kinds) { const o = opts.find((x) => x.kind === k); if (o) return o; } return null; };
     if (!this.turn) return { outcome: { outcome: 'cancelled' } };
     const tc = toolCall || {};
     // Take a copy of any file it is about to change, so the change can be undone.
-    for (const loc of tc.locations || []) { const rel = this.inProject(loc.path); if (rel && /edit|delete|move/.test(tc.kind || 'edit')) await this.turn.beforeChange(rel); }
+    for (const loc of tc.locations || []) { const rel = this.inProject(loc.path); if (rel && /edit|delete|move/.test(tc.kind || 'edit')) await this.turn.beforeChange(rel, this.before(rel)); }
     const what = String(tc.title || (this.tools.get(tc.toolCallId) || {}).title || 'take an action').slice(0, 400);
     const ok = await this.turn.approve(what);
     const chosen = ok ? pick(['allow_once', 'allow_always']) : pick(['reject_once', 'reject_always']);
@@ -369,10 +368,10 @@ class AcpAgent {
         const rel = this.inProject(c.path);
         if (!rel) continue;
         if (!tool.paths.includes(rel)) tool.paths.push(rel);
-        await t.beforeChange(rel, c.oldText === undefined ? undefined : c.oldText);
+        await t.beforeChange(rel, this.before(rel, c.oldText === undefined ? undefined : c.oldText));
       }
     }
-    if (changes && u.status !== 'completed' && u.status !== 'failed') for (const rel of tool.paths) await t.beforeChange(rel);
+    if (changes) for (const rel of tool.paths) await t.beforeChange(rel, this.before(rel));
 
     const name = KIND_TOOL[tool.kind] || tool.title || 'Working';
     const args = tool.paths[0] && (tool.kind === 'read' || changes) ? { path: tool.paths[0] }
@@ -483,7 +482,6 @@ function writeLaunchers() {
     if (exe && fsx.existsSync(exe)) put('claude', exe, false);
   } catch { /* not installed */ }
   put('codex', binOf(agentDir('codex'), '@openai/codex', 'codex'), true);
-  put('gemini', localEntry('gemini'), true);
   put('kimi', localEntry('kimi'), true);
   put('qwen', localEntry('qwen'), true);
   return bin;
@@ -517,6 +515,34 @@ function installAgent(id, onProgress = () => {}) {
   });
   installing.set(id, job);
   return job;
+}
+
+// The agents Spark has not fetched yet.
+const missingAgents = () => Object.keys(AGENTS).filter((id) => !localEntry(id));
+
+// Fetch every agent that is not here yet, one after another. Used while Spark is being installed
+// and, as a fallback, the first time it starts. report({ id, name, state, bytes, message }).
+async function installMissing(report = () => {}) {
+  const out = { installed: [], failed: [] };
+  for (const id of missingAgents()) {
+    const name = AGENTS[id].name;
+    report({ id, name, state: 'installing', bytes: 0 });
+    try {
+      const r = await installAgent(id, (bytes) => report({ id, name, state: 'installing', bytes }));
+      report({ id, name, state: 'done', bytes: r.bytes });
+      out.installed.push(id);
+    } catch (err) {
+      report({ id, name, state: 'failed', bytes: 0, message: String(err.message || err) });
+      out.failed.push(id);
+    }
+  }
+  return out;
+}
+
+// A folder left behind by an agent Spark no longer offers.
+function removeRetired() {
+  if (!home.dir) return;
+  for (const old of ['gemini']) { try { require('fs').rmSync(agentDir(old), { recursive: true, force: true }); require('fs').rmSync(path.join(home.dir, 'bin', process.platform === 'win32' ? `${old}.cmd` : old), { force: true }); } catch { /* nothing to remove */ } }
 }
 
 function removeAgent(id) {
@@ -583,4 +609,4 @@ function getAgent(id, root, clientVersion) {
 }
 function disposeAll() { for (const a of running.values()) a.dispose(); running.clear(); }
 
-module.exports = { AGENTS, configure, listAgents, getAgent, disposeAll, accountStatus, signIn, installAgent, removeAgent, launcherDir };
+module.exports = { AGENTS, configure, listAgents, getAgent, disposeAll, accountStatus, signIn, installAgent, removeAgent, launcherDir, missingAgents, installMissing, removeRetired, writeLaunchers };

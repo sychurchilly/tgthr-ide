@@ -740,7 +740,7 @@ function updateSaveUi() {
   $('save-btn').hidden = !(t && isDirty(t) && !review);
 }
 
-const agentIsWriting = (path) => [...live.values()].some((s) => s.path === path);
+const agentIsWriting = (path) => agentTyping.has(path) || [...live.values()].some((s) => s.path === path);
 
 // Save a moment after the user stops typing. Only the user's own typing counts: text the
 // assistant is streaming into the editor is saved by the assistant when it is complete.

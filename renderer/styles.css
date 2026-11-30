@@ -925,3 +925,15 @@ body.setup-window #wizard-box.wsplit:has(.acct-list) .wintro { width: 300px; }
 body.setup-window .acct { padding: 13px 0; }
 body.setup-window .acct:first-child { padding-top: 8px; }
 body.setup-window .acct-name { font-size: 15px; }
+
+/* ---------- sign-in dialog: the agent's own sign-in, shown inside Spark ---------- */
+.dlg.signin { width: min(780px, 100%); }
+.signin-term { height: 320px; margin-top: 14px; padding: 10px 6px 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); overflow: hidden; }
+.signin-term .xterm-viewport { background: transparent !important; }
+.signin .dlg-actions { align-items: center; }
+.signin-note { flex: 1; min-width: 0; color: var(--muted); font-size: 12.5px; }
+body.setup-window #wizard-box:not(.wsplit) .wprogress { margin-top: 22px; }
+
+/* model menu: plan status */
+.mm-detail.ok { color: var(--green); }
+.mm-detail.link { color: var(--accent); font-weight: 500; }

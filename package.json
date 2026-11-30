@@ -1,6 +1,6 @@
 {
   "name": "spark-ide",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "A minimal code editor with an AI assistant that runs on your own computer or with a cloud model",
   "main": "main.js",
   "private": true,
@@ -56,7 +56,8 @@
       "!node_modules/monaco-editor/dev/**",
       "!node_modules/monaco-editor/esm/**",
       "!node_modules/monaco-editor/min-maps/**",
-      "!**/*.map"
+      "!**/*.map",
+      "scripts/install-agents.js"
     ],
     "extraResources": [
       {
@@ -82,7 +83,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Spark",
-      "artifactName": "Spark-Setup-${version}-win-${arch}.${ext}"
+      "artifactName": "Spark-Setup-${version}-win-${arch}.${ext}",
+      "include": "build/installer.nsh"
     },
     "asar": false,
     "mac": {

@@ -536,7 +536,7 @@ class Agent {
         emit: (e) => { if (gen !== this.gen) return; if (e.type === 'token' && e.kind === 'content') reply += e.text; this.emit(e); },
         approve: (what) => this.approve(what),
         beforeChange: async (rel, known) => { try { await this.snapshot(rel, known); } catch { /* outside the project: not tracked */ } },
-        changed: (rel) => { touched.add(rel); if (gen === this.gen) this.emit({ type: 'changes', files: this.listChanges() }); },
+        changed: (rel) => { touched.add(rel); if (gen === this.gen) { this.emit({ type: 'changes', files: this.listChanges() }); this.emit({ type: 'file_written', path: rel }); } },
       });
       if (gen !== this.gen) return;
       this.emit({ type: 'message_end', agent: 'coder' });

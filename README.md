@@ -59,4 +59,4 @@ No licence has been chosen yet. Until one is added, the code is published for re
 
 ## Installed agents
 
-Spark can hand a request to a coding agent you already have installed and signed in to: Claude Code, Codex, Gemini CLI, Kimi Code or Qwen Code. Pick one from the model menu in the message box. Spark starts the program you installed, talks to it with the [Agent Client Protocol](https://agentclientprotocol.com), and shows its messages, edits and permission requests. The agent uses your own account and plan; Spark never sees or stores your login. Changes it makes can be reviewed, kept or undone like any other.
+Spark can hand a request to the coding agent for a plan you already pay for: Claude, ChatGPT / Codex, Kimi or Qwen. Pick one from the model menu in the message box. Spark starts the program you installed, talks to it with the [Agent Client Protocol](https://agentclientprotocol.com), and shows its messages, edits and permission requests. The agent uses your own account and plan; Spark never sees or stores your login. Changes it makes can be reviewed, kept or undone like any other.

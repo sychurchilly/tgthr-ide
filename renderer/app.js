@@ -507,6 +507,49 @@ async function liveStep(s) {
   markLive(model, s.at, s.at + text.length);
 }
 
+// An installed agent writes files itself, so there is no stream of text to follow. When it has
+// changed a file, open it and write the new part in over a moment, the way a local model's edit
+// appears, then settle on exactly what is on disk.
+const agentTyping = new Set(); // files being shown this way (nothing saves them meanwhile)
+const agentEdits = new Map();  // path -> the run in progress, so a second change waits its turn
+function showAgentEdit(path) {
+  const prev = agentEdits.get(path) || Promise.resolve();
+  const run = prev.then(() => playAgentEdit(path)).catch(() => {});
+  agentEdits.set(path, run);
+  run.finally(() => { if (agentEdits.get(path) === run) agentEdits.delete(path); });
+}
+async function playAgentEdit(path) {
+  let disk;
+  try { disk = (await api.readFile(path)).replace(/\r\n/g, '\n'); } catch { return liveSettle(path); } // deleted, or not text
+  await followFile(path, true);
+  const t = tabs.get(path);
+  if (!t || t.model.isDisposed()) return liveSettle(path);
+  const old = t.isNew ? '' : t.model.getValue().replace(/\r\n/g, '\n');
+  if (old !== disk) {
+    agentTyping.add(path);
+    try {
+      // Keep what is unchanged at the start and end; write in only the part that differs.
+      let a = 0;
+      const max = Math.min(old.length, disk.length);
+      while (a < max && old[a] === disk[a]) a++;
+      let b = 0;
+      while (b < max - a && old[old.length - 1 - b] === disk[disk.length - 1 - b]) b++;
+      const head = disk.slice(0, a);
+      const mid = disk.slice(a, disk.length - b);
+      const tail = disk.slice(disk.length - b);
+      const steps = Math.max(1, Math.min(mid.length, 60, Math.max(10, Math.ceil(mid.length / 14)))); // long enough to see, short enough not to wait
+      for (let i = 1; i <= steps; i++) {
+        if (tabs.get(path) !== t || t.model.isDisposed()) break;
+        const part = mid.slice(0, Math.ceil((mid.length * i) / steps));
+        t.model.setValue(head + part + tail);
+        markLive(t.model, head.length, head.length + part.length);
+        await new Promise((r) => setTimeout(r, 28));
+      }
+    } finally { agentTyping.delete(path); }
+  }
+  await liveSettle(path);
+}
+
 // After the edit has really been written (or refused), show exactly what is on disk.
 async function liveSettle(path) {
   const t = tabs.get(path);
@@ -753,6 +796,7 @@ function handleEvent(e) {
     case 'brief': showBrief(e); break;
     case 'phase': break;
     case 'plan': break;
+    case 'file_written': if (!replaying) showAgentEdit(normPath(e.path)); break;
     case 'tool': {
       if (!replaying && e.args.path !== undefined) {
         const p = normPath(e.args.path);

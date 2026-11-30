@@ -1,5 +1,5 @@
 'use strict';
-/* global showMenu, uiConfirm, cleanModelName, $, api, el, notice, cleanError, hasFolder, saveUi, updateMeter, openSettings, closeSettings, field, mirrorOf */
+/* global showMenu, uiConfirm, cleanModelName, signInDialog, $, api, el, notice, cleanError, hasFolder, saveUi, updateMeter, openSettings, closeSettings, field, mirrorOf */
 
 // Cloud models: connecting providers, choosing between local and cloud, the first-run setup,
 // the always-visible cloud marker, and exact usage figures.
@@ -130,6 +130,47 @@ async function runInTerminal(command) {
   return 'now';
 }
 
+// Sign in to an agent, wherever the button was pressed. Fetches the agent first if it is not here
+// yet (normally the installer has done that), then runs its sign-in. Returns true once signed in.
+async function linkAgent(a, redraw = () => {}) {
+  const set = (st) => { accountState[a.id] = st; redraw(); };
+  try {
+    if (!a.installed) {
+      set({ installing: true, working: `Getting ${a.name} ready…` });
+      const r = await api.acpInstall(a.id);
+      agents = r.agents;
+      a = agents.find((x) => x.id === a.id) || a;
+      set({ checking: true });
+      set(await api.acpStatus(a.id)); // it may already be signed in on this computer
+      if (accountState[a.id].signedIn) return true;
+    }
+    set({ working: `Waiting for you to sign in on ${a.maker}'s page…`, problem: '' });
+    const r = await api.acpSignIn(a.id);
+    // Some agents sign in with their own command: that runs in a dialog here, not in a terminal elsewhere.
+    const ok = r && r.terminal ? await signInDialog(a) : true;
+    set(ok ? { signedIn: true } : { signedIn: false, problem: '' });
+    if (ok && window.SETUP_WINDOW) rememberAgentMode(`agent:${a.id}`); // start the editor on the account just linked
+    return ok;
+  } catch (e) {
+    set({ signedIn: false, problem: cleanError(e) });
+    return false;
+  }
+}
+
+// Find out which agents are signed in, quietly, so the model menu can say Connected or Sign in.
+let agentsChecked = false;
+async function checkAgents(force = false) {
+  if (agentsChecked && !force) return;
+  agentsChecked = true;
+  await refreshAgents();
+  for (const a of agents) {
+    if (!a.installed || (accountState[a.id] && (accountState[a.id].checking || accountState[a.id].working))) continue;
+    if (!force && accountState[a.id] && accountState[a.id].signedIn !== undefined) continue;
+    try { accountState[a.id] = await api.acpStatus(a.id); } catch (e) { accountState[a.id] = { signedIn: false, problem: cleanError(e) }; }
+    if (typeof syncMode === 'function') syncMode();
+  }
+}
+
 function renderAccounts(box, bare = false) {
   if (!bare) box.append(el('div', 'shint sintro', 'Use the plans you already have. Sign in on each maker\'s own page; Spark never sees or stores your login.'));
   const list = el('div', 'acct-list');
@@ -149,7 +190,7 @@ function renderAccounts(box, bare = false) {
               : st.signedIn === false ? ['Not signed in', ''] : ['', ''];
       head.append(el('span', 'acct-name', a.name), el('span', `acct-state ${state[1]}`, state[0]));
       const what = a.plan.includes(a.maker) ? a.plan : `${a.plan} · ${a.maker}`;
-      text.append(head, el('div', 'shint', st.problem ? st.problem : a.installed ? what : `${what} · about ${a.approxMB} MB on first use`));
+      text.append(head, el('div', 'shint', st.problem ? st.problem : what));
       const actions = el('div', 'acct-actions');
       const btn = (label, cls, fn) => { const b = el('button', cls, label); b.onclick = () => fn().catch((e) => { accountState[a.id] = { ...(accountState[a.id] || {}), working: '', problem: cleanError(e) }; draw(); }); actions.append(b); return b; };
       if (st.installing || st.checking || st.working) {
@@ -166,33 +207,7 @@ function renderAccounts(box, bare = false) {
     }
   };
   // One button does the whole thing: fetch the agent if Spark does not have it yet, then start its sign-in.
-  const signInTo = async (a) => {
-    if (!a.installed) {
-      accountState[a.id] = { installing: true, working: `Getting ${a.name} ready…` };
-      draw();
-      const r = await api.acpInstall(a.id);
-      agents = r.agents;
-      a = agents.find((x) => x.id === a.id) || a;
-      accountState[a.id] = { checking: true };
-      draw();
-      accountState[a.id] = await api.acpStatus(a.id); // it may already be signed in on this computer
-      draw();
-      if (accountState[a.id].signedIn) return;
-    }
-    accountState[a.id] = { working: `Waiting for you to sign in on ${a.maker}'s page…`, problem: '' };
-    draw();
-    const r = await api.acpSignIn(a.id);
-    if (r && r.terminal) {
-      const when = await runInTerminal(r.terminal);
-      accountState[a.id] = when === 'later' ? { working: 'Sign-in opens when Spark starts', later: true } : { signedIn: false, problem: '' };
-      draw();
-      if (when === 'now') notice(`${a.name} is signing in from the terminal. Follow its steps, then open Settings > Accounts to confirm.`);
-      return;
-    }
-    accountState[a.id] = { signedIn: true };
-    if (window.SETUP_WINDOW) rememberAgentMode(`agent:${a.id}`); // start the editor on the account just linked
-    draw();
-  };
+  const signInTo = (a) => linkAgent(a, draw);
   const check = async (a, force) => {
     if (!a.installed || (accountState[a.id] && accountState[a.id].checking)) return;
     if (!force && accountState[a.id] && accountState[a.id].signedIn !== undefined) return;
@@ -220,24 +235,10 @@ function rememberAgentMode(mode) { try { if (mode) localStorage.setItem('spark.a
 
 // Use an installed agent. The first time, say plainly where messages and code go.
 async function useAgent(a) {
-  if (!a.installed) {
-    return openSettings('accounts'); // installing and signing in happen there
-  }
-  let seen = {};
-  try { seen = JSON.parse(localStorage.getItem('spark.agentsSeen') || '{}') || {}; } catch { seen = {}; }
-  if (!seen[a.id]) {
-    const ok = await uiConfirm({
-      title: `Use ${a.name}?`,
-      body: [
-        `${a.name} runs on this computer with your own ${a.maker} account and does the work with its own tools. Your messages, and the code it reads, go to ${a.sendsTo}; their terms and your plan's limits apply.`,
-        'Spark starts the program you installed and shows what it does. It never sees or stores your login. The Classifier and Spark\'s own plan are not used with an installed agent.',
-      ],
-      ok: 'Continue',
-      cancel: 'Not now',
-    });
-    if (!ok) return;
-    seen[a.id] = true;
-    try { localStorage.setItem('spark.agentsSeen', JSON.stringify(seen)); } catch { /* asked again next time */ }
+  const st = accountState[a.id] || {};
+  if (!a.installed || st.signedIn === false) {
+    if (!(await linkAgent(a))) return;
+    a = agents.find((x) => x.id === a.id) || a;
   }
   chatMode = `agent:${a.id}`;
   rememberAgentMode(chatMode);
@@ -251,14 +252,15 @@ async function openModelMenu(ev) {
   if (document.getElementById('model-menu')) return closeModelMenu();
   if (!cloudInfo) return;
   await refreshAgents();
+  checkAgents().catch(() => {});
   if (document.getElementById('model-menu')) return;
   const agentNow = agentOf(effectiveMode());
   const cloudNow = effectiveMode() === 'cloud';
   const menu = el('div');
   menu.id = 'model-menu';
-  const row = (title, detail, on, run) => {
+  const row = (title, detail, on, run, tone = '') => {
     const b = el('button', `mm-row${on ? ' on' : ''}`);
-    b.append(el('i', 'mm-dot'), el('span', 'mm-title', title), el('span', 'mm-detail', detail));
+    b.append(el('i', 'mm-dot'), el('span', 'mm-title', title), el('span', `mm-detail${tone ? ` ${tone}` : ''}`, detail));
     b.onclick = () => { closeModelMenu(); run(); };
     menu.append(b);
   };
@@ -268,13 +270,17 @@ async function openModelMenu(ev) {
   const connected = cloudInfo.providers.filter((p) => p.model && (p.hasKey || p.keyOptional));
   if (connected.length) menu.append(el('div', 'mm-head', 'Cloud'));
   for (const p of connected) row(modelLabel(p), p.name, cloudNow && p.active, () => useCloudProvider(p));
-  if (agents.length) menu.append(el('div', 'mm-head', 'Installed agents'));
-  for (const a of agents) row(a.name, a.installed ? `${a.maker} · your account` : `${a.maker} · sign in`, !!agentNow && agentNow.id === a.id, () => useAgent(a));
+  if (agents.length) menu.append(el('div', 'mm-head', 'Your plans'));
+  for (const a of agents) {
+    const st = accountState[a.id] || {};
+    const [label, tone] = st.signedIn ? ['Connected', 'ok'] : (st.checking || (a.installed && st.signedIn === undefined)) ? ['Checking…', ''] : ['Sign in', 'link'];
+    row(a.name, label, !!agentNow && agentNow.id === a.id, () => useAgent(a), tone);
+  }
   const more = el('button', 'mm-row mm-more');
   more.append(el('span', 'mm-title', connected.length ? 'Manage models' : 'Connect a cloud model'));
   more.onclick = () => { closeModelMenu(); openSettings(connected.length && cloudInfo.canRunLocal ? 'local' : 'cloud'); };
   const acct = el('button', 'mm-row mm-more');
-  acct.append(el('span', 'mm-title', 'Sign in to an agent'));
+  acct.append(el('span', 'mm-title', 'Manage accounts'));
   acct.onclick = () => { closeModelMenu(); openSettings('accounts'); };
 
   menu.append(more);
@@ -536,6 +542,8 @@ function renderCloudSettings(box) {
 }
 
 // ---------- first-run setup ----------
+let finishingSink = null;
+let finishingWired = false;
 
 // Live download progress for the setup screen: one row per model, with a bar while it downloads.
 let downloadBox = null;
@@ -585,6 +593,43 @@ function showWizard(step = 'check') {
   };
   const hw = cloudInfo.hardware;
 
+  if (step === 'finishing') {
+    h('Finishing installation');
+    p('Spark is adding its AI agents. This happens once and can take a few minutes.', 'muted');
+    const list = el('div', 'wprogress');
+    box.append(list);
+    const rows = new Map();
+    const row = (a) => {
+      const r = el('div', 'wprow');
+      const state = el('span', 'wpstate', 'Waiting');
+      const bar = el('div', 'wpbar');
+      const fill = el('i');
+      fill.style.width = '0%';
+      bar.append(fill);
+      r.append(el('span', 'wpname', a.name), state, bar);
+      list.append(r);
+      rows.set(a.id, { state, fill, mb: a.approxMB });
+    };
+    let moved = false;
+    const next = () => { if (moved) return; moved = true; finishingSink = null; showWizard('check'); };
+    finishingSink = (e) => {
+      const r = rows.get(e.id);
+      if (!r) return;
+      if (e.state === 'installing') { r.state.textContent = `Installing… ${Math.round(e.bytes / 1e6)} MB`; r.fill.style.width = `${Math.min(96, (e.bytes / 1e6 / r.mb) * 100)}%`; }
+      else if (e.state === 'done') { r.state.textContent = 'Installed'; r.state.classList.add('good'); r.fill.style.width = '100%'; }
+      else if (e.state === 'failed') { r.state.textContent = 'Will be installed later'; r.fill.style.width = '0%'; }
+    };
+    if (!finishingWired) { finishingWired = true; api.onAgentsProgress((e) => { if (finishingSink) finishingSink(e); }); }
+    button('Continue while this finishes', 'ghost', next);
+    box.append(actions);
+    $('wizard').hidden = false;
+    api.agentsMissing().then((missing) => {
+      if (!missing.length) return next();
+      missing.forEach(row);
+      return api.agentsInstallMissing().then(() => setTimeout(next, 900));
+    }).catch(() => next());
+    return;
+  }
   if (step === 'check') {
     // Two columns: what this is and what the computer has on the left, the choices on the right.
     box.classList.add('wsplit');
@@ -627,7 +672,7 @@ function showWizard(step = 'check') {
       const state = !s.fits ? `needs ${s.needsGB} GB of GPU memory` : s.installed ? 'already downloaded' : `${gbOf(s.downloadBytes)} download`;
       option({ id: s.id, title: s.name, desc: s.short || s.summary, detail: `${s.coderName} + Classifier · ${state}`, disabled: !s.fits });
     }
-    option({ id: 'cloud', title: 'Your AI accounts', desc: 'Sign in with Claude, ChatGPT, Gemini, Kimi or Qwen, or use an API key. Your messages and code go to that provider.' });
+    option({ id: 'cloud', title: 'Your AI accounts', desc: 'Sign in with Claude, ChatGPT, Kimi or Qwen, or use an API key. Your messages and code go to that provider.' });
     for (const r of rows) r.row.classList.toggle('on', r.id === picked);
     side.append(options);
 
@@ -728,6 +773,7 @@ async function initCloud() {
   if (!cloudInfo) return;
   await refreshAgents();
   try { const m = localStorage.getItem('spark.agentMode'); if (m && agentOf(m)) chatMode = m; } catch { /* start on the usual model */ }
+  setTimeout(() => checkAgents().catch(() => {}), 2500);
 
   $('mode').onchange = () => { if (agentOf(chatMode)) return; chatMode = $('mode').value === 'cloud' ? 'cloud' : 'local'; syncMode(); saveUi(); };
   $('cloud-badge').onclick = () => openSettings('cloud');
@@ -763,11 +809,7 @@ async function initCloud() {
   showUpdate(cloudInfo.update);
 
   if (!cloudInfo.settings.setupDone) showWizard();
-  else if (cloudInfo.settings.pendingSignIn) {
-    const command = cloudInfo.settings.pendingSignIn;
-    cloudInfo = await api.settingsSet({ pendingSignIn: '' });
-    setTimeout(async () => { await runInTerminal(command); notice('Finish signing in from the terminal below, then check Settings > Accounts.'); }, 1500);
-  }
+
 
 }
 

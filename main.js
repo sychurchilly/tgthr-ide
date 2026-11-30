@@ -407,7 +407,7 @@ function record(event) {
     const last = t[t.length - 1];
     if (last && last.type === 'token' && last.agent === event.agent) last.text += event.text;
     else t.push({ type: 'token', agent: event.agent, kind: 'content', text: event.text });
-  } else if (event.type === 'changes' || event.type === 'tool_stream' || event.type === 'context' || event.type === 'cmd' || event.type === 'brief_review' || event.type === 'phase' || event.type === 'usage' || event.type === 'speed' || event.type === 'plan') {
+  } else if (event.type === 'changes' || event.type === 'tool_stream' || event.type === 'context' || event.type === 'cmd' || event.type === 'brief_review' || event.type === 'phase' || event.type === 'usage' || event.type === 'speed' || event.type === 'plan' || event.type === 'file_written') {
     // the change list is saved with the agent state; live typing and the context meter are not replayed
   } else if (event.type === 'approval') {
     t.push({ type: 'notice', text: `Asked to run: ${event.command}` });
@@ -587,13 +587,54 @@ function registerIpc() {
   // New chat: the current one is kept in the history.
   ipcMain.handle('agent:reset', () => { need(); acp.disposeAll(); startNewChat(); return true; });
   ipcMain.handle('acp:list', () => acp.listAgents());
+  const agentScratch = () => { const d = userDir('agent-check'); fs.mkdirSync(d, { recursive: true }); return d; };
+  // ----- sign-in inside Spark: the agent's own sign-in command, shown in a dialog -----
+  let signProc = null;
+  let signText = ''; // what the current sign-in has printed, with colour codes removed
+  const stopSignIn = () => { const p = signProc; signProc = null; if (p) { try { p.kill(); } catch { /* already ended */ } } };
+  ipcMain.handle('signin:start', (e, id, cols, rows) => {
+    const spec = acp.AGENTS[String(id)];
+    if (!spec || !spec.signIn) throw new Error('This agent has no sign-in command.');
+    if (!pty) throw new Error('The sign-in window could not be loaded on this computer.');
+    stopSignIn();
+    const onWindows = process.platform === 'win32';
+    const launcher = path.join(acp.launcherDir(), onWindows ? `${spec.signIn.cli}.cmd` : spec.signIn.cli);
+    if (!fs.existsSync(launcher)) throw new Error(`${spec.name} is still being installed. Try again in a moment.`);
+    const line = `"${launcher}" ${spec.signIn.args.join(' ')}`.trim();
+    // On Windows the launcher is a .cmd file, which the command processor runs; arguments are passed separately so paths with spaces work.
+    const p = pty.spawn(onWindows ? 'cmd.exe' : '/bin/sh', onWindows ? ['/d', '/c', launcher, ...spec.signIn.args] : ['-c', line], {
+      name: 'xterm-256color', cols: Math.max(20, cols | 0) || 90, rows: Math.max(6, rows | 0) || 18,
+      cwd: agentScratch(),
+      env: { ...process.env, PATH: `${acp.launcherDir()}${path.delimiter}${process.env.PATH || process.env.Path || ''}` },
+    });
+    signProc = p;
+    const to = e.sender;
+    const send = (msg) => { if (!to.isDestroyed()) to.send('signin:event', msg); };
+    signText = '';
+    p.onData((d) => { if (signProc === p) { signText = (signText + d.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')).slice(-8000); send({ type: 'data', data: d }); } });
+    p.onExit(() => { if (signProc === p) { signProc = null; send({ type: 'exit' }); } });
+    if (spec.signIn.type) setTimeout(() => { if (signProc === p) p.write(spec.signIn.type); }, 4500);
+    return true;
+  });
+  ipcMain.on('signin:input', (_e, d) => { if (typeof d === 'string') signProc?.write(d); });
+  ipcMain.handle('signin:stop', () => { stopSignIn(); return true; });
+  // Opens a sign-in address in the browser, but only one the agent's own sign-in printed.
+  ipcMain.handle('signin:open', (_e, url) => {
+    const u = String(url || '');
+    if (!/^https:\/\//.test(u) || !signText.includes(u)) throw new Error('That link cannot be opened from here.');
+    return shell.openExternal(u);
+  });
+
+  // ----- the agents are part of the installation: fetch any that are not here yet -----
+  ipcMain.handle('agents:missing', () => acp.missingAgents().map((id) => ({ id, name: acp.AGENTS[id].name, approxMB: acp.AGENTS[id].approxMB })));
+  ipcMain.handle('agents:installMissing', () => installMissingAgents());
+
   ipcMain.handle('acp:install', async (_e, id) => {
     const r = await acp.installAgent(String(id), (bytes) => toWindow('acp:progress', { id, bytes }));
     return { ...r, agents: acp.listAgents() };
   });
   ipcMain.handle('acp:remove', (_e, id) => { acp.removeAgent(String(id)); return acp.listAgents(); });
   // Checks and sign-ins run in a scratch folder, never in the user's project.
-  const agentScratch = () => { const d = userDir('agent-check'); fs.mkdirSync(d, { recursive: true }); return d; };
   ipcMain.handle('acp:status', (_e, id) => acp.accountStatus(String(id), agentScratch(), app.getVersion()));
   ipcMain.handle('acp:signIn', async (_e, id) => {
     const r = await acp.signIn(String(id), agentScratch(), app.getVersion());
@@ -784,7 +825,7 @@ function registerIpc() {
     if (typeof p.setupDone === 'boolean') next.setupDone = p.setupDone;
     if (typeof p.cloudNoticeSeen === 'boolean') next.cloudNoticeSeen = p.cloudNoticeSeen;
     // A sign-in that needs the terminal, started in setup: only an agent's own login command is accepted.
-    if (typeof p.pendingSignIn === 'string') next.pendingSignIn = Object.values(acp.AGENTS).some((a) => a.login === p.pendingSignIn) ? p.pendingSignIn : '';
+    if (typeof p.pendingSignIn === 'string') next.pendingSignIn = ''; // no longer used: sign-in happens in a dialog
     saveState({ settings: next });
     if (next.theme !== before.theme) applyTitlebar(next.theme);
     if (next.localModels !== before.localModels || next.localAutocomplete !== before.localAutocomplete || next.localSet !== before.localSet) {
@@ -890,9 +931,19 @@ function createSetupWindow() {
   if (process.env.SPARK_SELFTEST) runSelfTest(setupWin);
 }
 
+// One run at a time; everyone who asks waits for the same one.
+let agentsJob = null;
+function installMissingAgents() {
+  if (!agentsJob) agentsJob = acp.installMissing((e) => toWindow('agents:progress', e)).finally(() => { agentsJob = null; });
+  return agentsJob;
+}
+
 // Open the editor and start the local models.
 function startMain() {
   createWindow();
+  // Normally the installer has already fetched the agents. If any are missing (installed offline, or
+  // on a system whose installer cannot run that step), fetch them quietly now.
+  if (acp.missingAgents().length) setTimeout(() => installMissingAgents().catch(() => {}), 4000);
   servers.ensureAll().then(() => servers.watch());
 }
 
@@ -998,6 +1049,7 @@ if (!app.requestSingleInstanceLock()) {
     // With no folder chosen yet, work out of Spark's own projects folder so the editor is usable straight away.
     setRoot(start && fs.existsSync(start) ? start : defaultProjectDir());
     acp.configure({ agentsDir: userDir('agents'), runtime: process.execPath, npmCli: path.join(__dirname, 'node_modules', 'npm', 'bin', 'npm-cli.js') });
+    acp.removeRetired();
     registerIpc();
     if (getSettings().setupDone) startMain(); else createSetupWindow();
     sensors = new Sensors((snapshot) => toWindow('sensors', snapshot));
