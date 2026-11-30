@@ -753,9 +753,9 @@ class Agent {
     }).join(NL2);
     if (convo.length > 60000) convo = '[earlier part left out]' + NL2 + convo.slice(-60000);
     const summaryMessages = [{ role: 'system', content: COMPACT_SYSTEM }, { role: 'user', content: convo }];
-    const { msg } = this.backend
-      ? await this.call(summaryMessages, null, () => {}, signal)
-      : await streamChat(ENDPOINTS.orchestrator, { messages: summaryMessages, temperature: 0.3, max_tokens: 900, chat_template_kwargs: { enable_thinking: false } }, () => {}, signal);
+    // Summarised by whichever model is doing the work: the cloud model, or the local coder. (The local
+    // orchestrator has a small context, sized for rewriting one prompt, and cannot hold a long chat.)
+    const { msg } = await this.call(summaryMessages, null, () => {}, signal);
     const summary = (msg.content || '').trim();
     if (!summary) throw new Error('The model returned an empty summary.');
     this.messages = [

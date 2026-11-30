@@ -8,7 +8,9 @@ A minimal code editor with an AI assistant that can run entirely on your own com
 
 - **Editor:** file tree, tabs, split view, terminal, project search, light and dark themes.
 - **Assistant:** describe a change in plain words; the assistant reads the project and edits the files while you watch. Every change can be undone, per file or back to any earlier message.
-- **Local models:** on a computer with about 28 GB of GPU memory, Spark runs three models itself with [llama.cpp](https://github.com/ggml-org/llama.cpp): an orchestrator that rewrites your message into a clear prompt, a coder that does the work, and a small model for autocomplete. Nothing leaves the machine.
+- **Local models:** on a computer with enough GPU memory, Spark runs three models itself with [llama.cpp](https://github.com/ggml-org/llama.cpp): an orchestrator that rewrites your message into a clear prompt, a coder that does the work, and a small model for autocomplete. Nothing leaves the machine. The setup screen checks the computer and offers the sets it can run:
+  - **Swift** (about 28 GB of GPU memory): Devstral Small 2 as the coder. Quicker per task.
+  - **Thorough** (about 32 GB): Inkling 2 Mini as the coder with a 32K context. Checks its own work, slower per task.
 - **Cloud models:** on any other computer, or whenever you choose, Spark uses a provider you connect: Anthropic, OpenAI, Google Gemini, OpenRouter, or any OpenAI-compatible address. Keys are stored in the operating system's secure storage.
 - **First-run check:** on first launch Spark measures the computer and tells you whether it can run the local models.
 

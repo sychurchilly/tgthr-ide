@@ -565,3 +565,15 @@ body.mode-cloud .composer-row.options .toggle { display: none; }
 .wopt input { margin-top: 3px; accent-color: var(--accent); }
 .wactions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
 .wactions button { padding: 7px 16px; }
+
+/* ---------- setup choices ---------- */
+.wchoices { display: flex; flex-direction: column; gap: 10px; margin: 14px 0 6px; }
+.wchoice { display: block; width: 100%; text-align: left; white-space: normal; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); cursor: pointer; }
+.wchoice:hover:not(:disabled) { border-color: var(--accent); background: var(--raised); }
+.wchoice.rec { border-color: var(--accent); }
+.wchoice:disabled { opacity: 0.5; cursor: not-allowed; }
+.wchoice-top { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.wchoice-title { font-weight: 600; font-size: 14px; }
+.wchoice-tag { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 10px; background: var(--raised); color: var(--muted); }
+.wchoice-tag.rec { background: var(--accent); color: var(--accent-ink); }
+.wchoice-line { color: var(--muted); font-size: 12.5px; line-height: 1.5; }

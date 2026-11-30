@@ -224,18 +224,34 @@ function renderProviders(container) {
 // The "Models" part of the Settings screen.
 function renderModelSettings(box) {
   box.append(el('div', 'ssection', 'Local models'));
-  const hw = `This computer has about ${cloudInfo.hardware.gb} GB of GPU memory (${cloudInfo.hardware.source}). The local models need ${cloudInfo.localNeedsGB} GB.`;
+  const hw = `This computer has about ${cloudInfo.hardware.gb} GB of GPU memory (${cloudInfo.hardware.source}).`;
   if (cloudInfo.canRunLocal) {
     const c = el('input');
     c.type = 'checkbox'; c.checked = !!cloudInfo.settings.localModels;
     c.onchange = async () => {
       cloudInfo = await api.settingsSet({ localModels: c.checked, ...(c.checked ? { localAutocomplete: true } : {}) });
       syncMode();
-      if (c.checked) notice(`Local models turned on. If they are not downloaded yet, use the Download button at the top of this panel (${gbOf(cloudInfo.localDownloadBytes)}).`);
+      if (c.checked) notice('Local models turned on. If they are not downloaded yet, use the Download button at the top of the Assistant panel.');
     };
     box.append(field('Run AI models on this computer', hw, c));
+    const pick = el('select');
+    for (const s of cloudInfo.localSets) {
+      const o = el('option', null, `${s.name}: ${s.coderName}${s.fits ? (s.installed ? '' : ` (${gbOf(s.downloadBytes)} download)`) : ` (needs ${s.needsGB} GB)`}`);
+      o.value = s.id;
+      o.disabled = !s.fits;
+      pick.append(o);
+    }
+    pick.value = cloudInfo.localSet || 'swift';
+    pick.onchange = async () => {
+      const chosen = cloudInfo.localSets.find((s) => s.id === pick.value);
+      cloudInfo = await api.settingsSet({ localSet: pick.value });
+      syncMode();
+      notice(`Switched to the ${chosen.name} set. The models are being swapped${chosen.installed ? '' : `; use the Download button at the top of the Assistant panel to fetch it (${gbOf(chosen.downloadBytes)})`}.`);
+    };
+    box.append(field('Model set', 'Swift is quicker per task. Thorough checks its own work and is slower.', pick));
+    for (const s of cloudInfo.localSets) box.append(el('div', 'shint tierline', `${s.name}: ${s.summary}`));
   } else {
-    box.append(el('div', 'shint', `${hw} So the full local models are not available here; use a cloud provider below.`));
+    box.append(el('div', 'shint', `${hw} The local model sets need ${cloudInfo.localNeedsGB} GB or more, so they are not available here; use a cloud provider below.`));
   }
   if (cloudInfo.canRunAutocomplete) {
     const c = el('input');
@@ -269,42 +285,70 @@ function showWizard(step = 'check') {
 
   if (step === 'check') {
     h('Welcome to Spark');
-    p('Spark can run AI models on your own computer, or use models from a cloud provider. First, a check of what this computer can do.');
-    const result = el('div', `wcheck ${cloudInfo.canRunLocal ? 'ok' : 'warn'}`);
-    result.append(el('div', 'wcheck-title', cloudInfo.canRunLocal ? 'This computer can run the local models' : 'This computer cannot run the local models'));
-    result.append(el('div', null, `Found about ${hw.gb} GB of GPU memory (${hw.source}). The local models need about ${cloudInfo.localNeedsGB} GB.`));
+    p('Spark can run AI models on your own computer, or use models from a cloud provider. Here is what this computer can do.');
+    const anyLocal = cloudInfo.localSets.some((s) => s.fits);
+    const result = el('div', `wcheck ${anyLocal ? 'ok' : 'warn'}`);
+    result.append(el('div', 'wcheck-title', anyLocal ? 'This computer can run AI models locally' : 'This computer cannot run the local models'));
+    result.append(el('div', null, `Found about ${hw.gb} GB of GPU memory (${hw.source}).`));
     box.append(result);
-    if (cloudInfo.canRunLocal && cloudInfo.localInstalled) {
-      p('The local models are already downloaded on this computer, so nothing needs installing. They keep everything on this machine and cost nothing to use. You can also connect a cloud provider and switch between the two per project.');
-      button('Connect a cloud provider too', 'ghost', async () => { cloudInfo = await api.settingsSet({ localModels: true, localAutocomplete: true }); showWizard('cloud'); });
-      button('Keep using local models', 'primary', async () => { cloudInfo = await api.settingsSet({ localModels: true, localAutocomplete: true }); await finish(); });
-    } else if (cloudInfo.canRunLocal) {
-      p(`Local models keep everything on this computer and cost nothing to use, but need a ${gbOf(cloudInfo.localDownloadBytes)} download. Cloud models need an account with a provider. You can use both and switch per chat.`);
-      button('Use cloud models', 'ghost', () => showWizard('cloud'));
-      button(`Download local models (${gbOf(cloudInfo.localDownloadBytes)})`, 'primary', async () => {
-        cloudInfo = await api.settingsSet({ localModels: true, localAutocomplete: true });
-        setTimeout(() => api.serversDownload(), 2500); // once the model list has been swapped in
-        showWizard('local');
+    p('Choose how the assistant should run. You can change this any time in Settings, and use local and cloud side by side.', 'muted');
+
+    const choices = el('div', 'wchoices');
+    const card = ({ title, tag, lines, disabled, primary, onPick }) => {
+      const c = el('button', `wchoice${primary ? ' rec' : ''}`);
+      c.type = 'button';
+      c.disabled = !!disabled;
+      const top = el('div', 'wchoice-top');
+      top.append(el('span', 'wchoice-title', title));
+      if (tag) top.append(el('span', `wchoice-tag${primary ? ' rec' : ''}`, tag));
+      c.append(top);
+      for (const line of lines) c.append(el('div', 'wchoice-line', line));
+      c.onclick = onPick;
+      choices.append(c);
+    };
+    // Most capable first.
+    for (const s of [...cloudInfo.localSets].reverse()) {
+      const state = !s.fits
+        ? `Needs ${s.needsGB} GB of GPU memory; this computer has ${hw.gb} GB.`
+        : s.installed ? 'Already downloaded on this computer.' : `${gbOf(s.downloadBytes)} download.`;
+      card({
+        title: `${s.name}: local`,
+        tag: cloudInfo.recommended === s.id ? 'Recommended' : !s.fits ? 'Not available' : '',
+        lines: [s.summary, `Coder: ${s.coderName}. ${state}`, 'Runs on this computer. Nothing is sent anywhere, and it costs nothing to use.'],
+        disabled: !s.fits,
+        primary: cloudInfo.recommended === s.id,
+        onPick: async () => {
+          cloudInfo = await api.settingsSet({ localModels: true, localAutocomplete: true, localSet: s.id });
+          if (s.installed) return finish();
+          setTimeout(() => api.serversDownload(), 2500); // once the model list has been swapped in
+          showWizard('local');
+        },
       });
-    } else {
-      p('Spark will work as a normal code editor. To use the AI assistant, connect a cloud provider: your messages and the code it reads are then sent to that provider, and your account there is charged for what you use.', 'muted');
-      if (cloudInfo.canRunAutocomplete) {
-        const row = el('label', 'wopt');
-        const c = el('input');
-        c.type = 'checkbox'; c.id = 'wiz-ac';
-        row.append(c, el('span', null, `Also install local autocomplete: suggestions as you type, run on this computer (${gbOf(cloudInfo.autocompleteBytes)} download)`));
-        box.append(row);
-      }
-      const applyAc = async () => {
-        const c = document.getElementById('wiz-ac');
-        if (c && c.checked) {
-          cloudInfo = await api.settingsSet({ localAutocomplete: true });
-          setTimeout(() => api.serversDownload(), 2500);
-        }
-      };
-      button('Skip: just use the editor', 'ghost', async () => { await applyAc(); await finish(); });
-      button('Connect a cloud provider', 'primary', async () => { await applyAc(); showWizard('cloud'); });
     }
+    card({
+      title: 'Cloud',
+      tag: cloudInfo.recommended === 'cloud' ? 'Recommended' : '',
+      lines: ['Use a model from Anthropic, OpenAI, Google, OpenRouter or your own service, through your own account.', 'Works on any computer. Your messages and the code the assistant reads are sent to that provider, and your account there is charged.'],
+      primary: cloudInfo.recommended === 'cloud',
+      onPick: async () => { await applyAc(); showWizard('cloud'); },
+    });
+    box.append(choices);
+
+    if (!anyLocal && cloudInfo.canRunAutocomplete) {
+      const row = el('label', 'wopt');
+      const c = el('input');
+      c.type = 'checkbox'; c.id = 'wiz-ac';
+      row.append(c, el('span', null, `Also install local autocomplete: suggestions as you type, run on this computer (${gbOf(cloudInfo.autocompleteBytes)} download)`));
+      box.append(row);
+    }
+    async function applyAc() {
+      const c = document.getElementById('wiz-ac');
+      if (c && c.checked) {
+        cloudInfo = await api.settingsSet({ localAutocomplete: true });
+        setTimeout(() => api.serversDownload(), 2500);
+      }
+    }
+    button('Skip: just use the editor for now', 'ghost', async () => { await applyAc(); await finish(); });
   } else if (step === 'local') {
     h('Downloading the local models');
     p('The download has started and continues in the background. Progress is shown at the top of the Assistant panel, and it resumes if interrupted. The assistant is ready when the dots in the bottom bar turn green.');

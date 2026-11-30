@@ -5,7 +5,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { Workspace } = require('./workspace');
 const { Agent, health, complete, inlineEdit, friendlyError, configure: configureAgent, RULES_FILES } = require('./agent');
-const { TIERS, LOCAL_NEEDS_GB, LOCAL_CONTEXT_TOKENS, AUTOCOMPLETE, canRunLocal, canRunAutocomplete, modelsFor, totalBytes } = require('./tiers');
+const { TIERS, LOCAL_SETS, LOCAL_NEEDS_GB, LOCAL_CONTEXT_TOKENS, AUTOCOMPLETE, fits, canRunLocal, canRunAutocomplete, recommended, resolveSet, modelsFor, totalBytes } = require('./tiers');
 const { PROVIDERS, baseUrlOf, listModels } = require('./providers');
 const { Secrets } = require('./secrets');
 const http = require('http');
@@ -83,7 +83,8 @@ function saveState(patch) {
 
 const DEFAULT_SETTINGS = {
   theme: 'dark', fontSize: 13, warmAt: 85, hotAt: 95,
-  localModels: false,        // run the full local model set (only offered on capable machines)
+  localModels: false,        // run a local model set (only offered on capable machines)
+  localSet: 'swift',         // which set: 'swift' (Devstral coder) or 'thorough' (Inkling coder)
   localAutocomplete: false,  // run the small local autocomplete model
   provider: '',              // the cloud provider in use
   models: {},                // provider id -> chosen model id
@@ -106,7 +107,7 @@ function getSettings() {
 }
 
 const localReady = () => getSettings().localModels && canRunLocal(hardware.gb);
-const serverModels = () => { const s = getSettings(); return modelsFor({ gpuGB: hardware.gb, localModels: s.localModels, localAutocomplete: s.localAutocomplete }); };
+const serverModels = () => { const s = getSettings(); return modelsFor({ gpuGB: hardware.gb, localModels: s.localModels, localAutocomplete: s.localAutocomplete, localSet: s.localSet }); };
 
 // The cloud model to use, with its key. Throws a plain-language error if something is not set up.
 function cloudBackend() {
@@ -137,6 +138,14 @@ const settingsInfo = () => {
     canRunLocal: canRunLocal(hardware.gb),
     canRunAutocomplete: canRunAutocomplete(hardware.gb),
     localDownloadBytes: totalBytes(TIERS.large.models),
+    localSet: resolveSet(s.localSet, hardware.gb),
+    recommended: recommended(hardware.gb),
+    localSets: Object.entries(LOCAL_SETS).map(([id, set]) => ({
+      id, name: set.name, summary: set.summary, coderName: set.coderName, needsGB: set.needsGB,
+      fits: fits(id, hardware.gb),
+      downloadBytes: totalBytes(set.models.filter((m) => !servers || !servers.modelPath(m))), // what is still missing
+      installed: !!servers && set.models.every((m) => !!servers.modelPath(m)),
+    })),
     autocompleteBytes: AUTOCOMPLETE.bytes,
     localReady: localReady(),
     localInstalled: !!servers && TIERS.large.models.every((m) => !!servers.modelPath(m)), // already downloaded
@@ -351,7 +360,7 @@ function record(event) {
     const last = t[t.length - 1];
     if (last && last.type === 'token' && last.agent === event.agent) last.text += event.text;
     else t.push({ type: 'token', agent: event.agent, kind: 'content', text: event.text });
-  } else if (event.type === 'changes' || event.type === 'tool_stream' || event.type === 'context' || event.type === 'cmd' || event.type === 'brief_review' || event.type === 'phase') {
+  } else if (event.type === 'changes' || event.type === 'tool_stream' || event.type === 'context' || event.type === 'cmd' || event.type === 'brief_review' || event.type === 'phase' || event.type === 'usage') {
     // the change list is saved with the agent state; live typing and the context meter are not replayed
   } else if (event.type === 'approval') {
     t.push({ type: 'notice', text: `Asked to run: ${event.command}` });
@@ -617,6 +626,7 @@ function registerIpc() {
     if (Number.isFinite(p.warmAt)) next.warmAt = Math.max(40, Math.min(110, Math.round(p.warmAt)));
     if (Number.isFinite(p.hotAt)) next.hotAt = Math.max(next.warmAt + 1, Math.min(120, Math.round(p.hotAt)));
     if (typeof p.localModels === 'boolean') next.localModels = p.localModels && canRunLocal(hardware.gb);
+    if (LOCAL_SETS[p.localSet] && fits(p.localSet, hardware.gb)) next.localSet = p.localSet;
     if (typeof p.localAutocomplete === 'boolean') next.localAutocomplete = p.localAutocomplete && canRunAutocomplete(hardware.gb);
     if (p.provider === '' || PROVIDERS[p.provider]) next.provider = p.provider;
     if (typeof p.customBaseUrl === 'string') next.customBaseUrl = p.customBaseUrl.trim().slice(0, 300);
@@ -624,7 +634,7 @@ function registerIpc() {
     if (typeof p.cloudNoticeSeen === 'boolean') next.cloudNoticeSeen = p.cloudNoticeSeen;
     saveState({ settings: next });
     if (next.theme !== before.theme) applyTitlebar(next.theme);
-    if (next.localModels !== before.localModels || next.localAutocomplete !== before.localAutocomplete) {
+    if (next.localModels !== before.localModels || next.localAutocomplete !== before.localAutocomplete || next.localSet !== before.localSet) {
       if (agent?.busy) agent.stop();
       servers.setModels(serverModels()); // not awaited: progress shows in the model panel
     }

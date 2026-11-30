@@ -17,6 +17,7 @@ Rules:
 - Use the recent conversation to resolve words like "it", "that", "again" and "the script" into the specific file or thing.
 - Do not invent requirements the user did not ask for. Do not add tests, refactors or extra features.
 - Do not write the code yourself. Describe the change.
+- The examples below only show the shape of a good brief. Take the language, tools, commands and file names from this project and this conversation, never from the examples.
 - Reply with the JSON object only.
 
 Example 1
