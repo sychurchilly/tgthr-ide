@@ -1,5 +1,5 @@
 'use strict';
-// Finds the projects already on this computer, so Spark opens with them listed.
+// Finds the projects already on this computer, so TGTHR opens with them listed.
 // Two sources: the recent-folder lists other editors keep (VS Code and its relatives), and a
 // shallow look through the home folder for folders that are clearly projects.
 // Everything stays on the computer: only folder names, the git branch and a date are recorded,
@@ -114,7 +114,7 @@ async function describe(dir, source) {
 }
 
 // Find projects. `deep` also searches the folders macOS asks about. `exclude` are folders never listed
-// (Spark's own). Returns them most recently changed first.
+// (TGTHR's own). Returns them most recently changed first.
 async function scan({ home = os.homedir(), deep = false, exclude = [], never = [], extra = [] } = {}) {
   const out = new Map();
   const add = async (dir, source) => {
@@ -123,7 +123,7 @@ async function scan({ home = os.homedir(), deep = false, exclude = [], never = [
     const d = await describe(dir, source);
     if (d) out.set(key, d);
   };
-  for (const p of extra) await add(path.resolve(p), 'spark');           // folders already opened in Spark
+  for (const p of extra) await add(path.resolve(p), 'spark');           // folders already opened in TGTHR
   let editors = [];
   try { editors = fromEditors(home); } catch { editors = []; }
   for (const p of editors) {

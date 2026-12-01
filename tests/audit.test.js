@@ -173,6 +173,31 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     check('rename then Undo: the renamed file is restored, no stray copy', fs.readFileSync(path.join(dir, 'b.txt'), 'utf8') === 'one\n' && !fs.existsSync(path.join(dir, 'a.txt')));
   }
 
+  // 17. A copy installed under the earlier name keeps its settings.
+  {
+    const { moveOldData } = require(path.join(root, 'migrate.js'));
+    const base = tmp('rename');
+    const old = path.join(base, 'Spark');
+    fs.mkdirSync(path.join(old, 'accounts', 'claude'), { recursive: true });
+    fs.writeFileSync(path.join(old, 'state.json'), '{"settings":{"setupDone":true}}');
+    fs.writeFileSync(path.join(old, 'accounts', 'claude', 'x'), '1');
+    const now = path.join(base, 'TGTHR');
+    moveOldData(now);
+    check('rename: settings and sign-ins move to the new folder', fs.existsSync(path.join(now, 'state.json')) && fs.existsSync(path.join(now, 'accounts', 'claude', 'x')) && !fs.existsSync(path.join(old, 'state.json')));
+    // The installer may already have created the new folder (it puts the agents there first).
+    const base2 = tmp('rename2');
+    fs.mkdirSync(path.join(base2, 'Spark', 'sessions'), { recursive: true });
+    fs.writeFileSync(path.join(base2, 'Spark', 'state.json'), '{"a":1}');
+    fs.mkdirSync(path.join(base2, 'TGTHR', 'agents'), { recursive: true });
+    moveOldData(path.join(base2, 'TGTHR'));
+    check('rename: works when the new folder already exists', fs.existsSync(path.join(base2, 'TGTHR', 'state.json')) && fs.existsSync(path.join(base2, 'TGTHR', 'sessions')) && fs.existsSync(path.join(base2, 'TGTHR', 'agents')));
+    // Settings already in the new folder are never overwritten.
+    fs.mkdirSync(path.join(base2, 'Spark'), { recursive: true });
+    fs.writeFileSync(path.join(base2, 'Spark', 'state.json'), '{"old":true}');
+    moveOldData(path.join(base2, 'TGTHR'));
+    check('rename: newer settings are not overwritten', fs.readFileSync(path.join(base2, 'TGTHR', 'state.json'), 'utf8') === '{"a":1}');
+  }
+
   // 16. A file with spaces in its name can be attached with @"...".
   {
     const dir = tmp('mention');
@@ -263,8 +288,8 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     mk('AppData/Roaming/thing', ['package.json']);          // a program's own files
     mk('code/site2/node_modules/dep', ['package.json']);
     mk('photos/2024', ['a.jpg']);                            // not a project
-    const own = mk('Spark Projects', ['package.json']);     // Spark's own folder is never listed
-    const mine = mk('Spark Projects/made-here', []);
+    const own = mk('TGTHR Projects', ['package.json']);     // TGTHR's own folder is never listed
+    const mine = mk('TGTHR Projects/made-here', []);
     fs.writeFileSync(path.join(home, 'package.json'), '{}'); // the home folder itself is never a project
     const list = await scan({ home, never: [own], extra: [mine, path.join(home, 'gone')] });
     const names = list.map((p) => p.name).sort().join(',');
@@ -302,7 +327,7 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     acp.setPrefs({});
   }
 
-  // 11. Spark keeps its own sign-ins: nothing already on the computer counts, and a new installation clears them.
+  // 11. TGTHR keeps its own sign-ins: nothing already on the computer counts, and a new installation clears them.
   {
     const base = tmp('acct');
     acp.configure({ agentsDir: path.join(base, 'agents'), runtime: process.execPath, npmCli: '' });
@@ -310,7 +335,7 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     const env = acp.agentEnv();
     delete process.env.ANTHROPIC_API_KEY; delete process.env.OPENAI_API_KEY;
     const own = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'KIMI_CODE_HOME'].every((k) => String(env[k] || '').startsWith(path.join(base, 'accounts')));
-    check('sign-ins: each agent is pointed at a folder of Spark\'s own', own);
+    check('sign-ins: each agent is pointed at a folder of TGTHR\'s own', own);
     check('sign-ins: keys in the environment are not passed on', !env.ANTHROPIC_API_KEY && !env.OPENAI_API_KEY);
     fs.writeFileSync(path.join(base, 'accounts', 'claude', 'marker'), '1');
     acp.forgetAccounts();

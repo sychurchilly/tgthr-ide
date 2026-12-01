@@ -1,5 +1,5 @@
 'use strict';
-// The few git questions Spark asks about the open project: which branch, what has changed, what a
+// The few git questions TGTHR asks about the open project: which branch, what has changed, what a
 // file looked like at the last commit, and committing. Everything runs the person's own git, out
 // of sight; if git is not installed these simply report "not a repository".
 

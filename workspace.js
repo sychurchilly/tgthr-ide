@@ -54,9 +54,9 @@ class Workspace {
     // Only plain UTF-8 text is opened. Reading anything else as text and saving it again would
     // silently damage it (images, or source files in an older encoding).
     const buf = await fs.readFile(p);
-    if (buf.includes(0)) throw new Error(`${rel} is not a text file, so Spark cannot open or edit it.`);
+    if (buf.includes(0)) throw new Error(`${rel} is not a text file, so TGTHR cannot open or edit it.`);
     try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf); }
-    catch { throw new Error(`${rel} is not saved as UTF-8 text, so Spark cannot edit it without damaging it. Convert it to UTF-8 first.`); }
+    catch { throw new Error(`${rel} is not saved as UTF-8 text, so TGTHR cannot edit it without damaging it. Convert it to UTF-8 first.`); }
   }
 
   async writeText(rel, content) {

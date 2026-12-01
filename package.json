@@ -1,6 +1,6 @@
 {
   "name": "spark-ide",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "license": "MIT",
   "description": "A minimal code editor with an AI assistant that runs on your own computer or with a cloud model",
   "main": "main.js",
@@ -27,11 +27,11 @@
     "node-pty": "^1.1.0",
     "npm": "^12.2.3"
   },
-  "productName": "Spark",
-  "author": "Spark",
+  "productName": "TGTHR",
+  "author": "TGTHR",
   "build": {
     "appId": "local.spark.ide",
-    "productName": "Spark",
+    "productName": "TGTHR",
     "npmRebuild": false,
     "directories": {
       "output": "release"
@@ -54,6 +54,7 @@
       "sensors.js",
       "projectmap.js",
       "projects.js",
+      "migrate.js",
       "git.js",
       "preload.js",
       "renderer/**/*",
@@ -88,8 +89,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Spark",
-      "artifactName": "Spark-Setup-${version}-win-${arch}.${ext}",
+      "shortcutName": "TGTHR",
+      "artifactName": "TGTHR-Setup-${version}-win-${arch}.${ext}",
       "include": "build/installer.nsh"
     },
     "asar": false,
@@ -101,7 +102,7 @@
       ],
       "category": "public.app-category.developer-tools",
       "identity": "-",
-      "artifactName": "Spark-${version}-mac-${arch}.${ext}",
+      "artifactName": "TGTHR-${version}-mac-${arch}.${ext}",
       "icon": "assets/icon.png"
     },
     "linux": {
@@ -112,16 +113,16 @@
       ],
       "category": "Development",
       "icon": "assets/icon.png",
-      "artifactName": "Spark-${version}-linux-${arch}.${ext}"
+      "artifactName": "TGTHR-${version}-linux-${arch}.${ext}"
     },
     "appx": {
-      "applicationId": "Spark",
-      "displayName": "Spark",
+      "applicationId": "TGTHR",
+      "displayName": "TGTHR",
       "backgroundColor": "#0a0b0d",
       "languages": [
         "en-US"
       ],
-      "artifactName": "Spark-${version}-store-${arch}.${ext}"
+      "artifactName": "TGTHR-${version}-store-${arch}.${ext}"
     }
   },
   "repository": "github:sychurchilly/spark-ide",

@@ -1,21 +1,21 @@
-# Spark
+# TGTHR
 
 A minimal code editor with an AI assistant that can run entirely on your own computer, or use a cloud model when the computer is not powerful enough.
 
-"Spark" is a working name.
+TGTHR was first published under the working name "Spark"; some links and the repository name still say so.
 
 ## What it does
 
-- **Your projects, already there:** the first time Spark opens it lists the projects it found on the computer, most recently changed first.
+- **Your projects, already there:** the first time TGTHR opens it lists the projects it found on the computer, most recently changed first.
 - **Familiar layout:** an icon rail (files, search, source control, settings), the path above the open file, Problems, Output and Terminal in the bottom panel, and the branch, problem counts, line and language in the status bar.
 - **Source control:** see what changed since the last commit, compare a file with it, and commit, using the git already on your computer.
 - **Editor:** file tree, tabs, split view, terminal, project search, light and dark themes.
 - **Assistant:** describe a change in plain words; the assistant reads the project and edits the files while you watch. Every change can be undone, per file or back to any earlier message.
-- **Local models:** on a computer with enough GPU memory, Spark runs three models itself with [llama.cpp](https://github.com/ggml-org/llama.cpp): an orchestrator that rewrites your message into a clear prompt, a coder that does the work, and a small model for autocomplete. Nothing leaves the machine. The setup screen checks the computer and offers the sets it can run:
+- **Local models:** on a computer with enough GPU memory, TGTHR runs three models itself with [llama.cpp](https://github.com/ggml-org/llama.cpp): an orchestrator that rewrites your message into a clear prompt, a coder that does the work, and a small model for autocomplete. Nothing leaves the machine. The setup screen checks the computer and offers the sets it can run:
   - **Swift** (about 28 GB of GPU memory): Devstral Small 2 as the coder. Quicker per task.
   - **Thorough** (about 32 GB): Inkling 2 Mini as the coder with a 32K context. Checks its own work, slower per task.
-- **Cloud models:** on any other computer, or whenever you choose, Spark uses a provider you connect: Anthropic, OpenAI, Google Gemini, OpenRouter, or any OpenAI-compatible address. Keys are stored in the operating system's secure storage.
-- **First-run check:** on first launch Spark measures the computer and tells you whether it can run the local models.
+- **Cloud models:** on any other computer, or whenever you choose, TGTHR uses a provider you connect: Anthropic, OpenAI, Google Gemini, OpenRouter, or any OpenAI-compatible address. Keys are stored in the operating system's secure storage.
+- **First-run check:** on first launch TGTHR measures the computer and tells you whether it can run the local models.
 
 ## Install
 
@@ -23,16 +23,16 @@ Download the installer for your system from the [Releases](../../releases) page.
 
 | System | File |
 |---|---|
-| Windows (Intel/AMD) | `Spark-Setup-<version>-win-x64.exe` |
-| Windows (Arm) | `Spark-Setup-<version>-win-arm64.exe` |
-| macOS (Apple Silicon) | `Spark-<version>-mac-arm64.dmg` |
-| macOS (Intel) | `Spark-<version>-mac-x64.dmg` |
-| Linux (x64) | `Spark-<version>-linux-x86_64.AppImage` |
+| Windows (Intel/AMD) | `TGTHR-Setup-<version>-win-x64.exe` |
+| Windows (Arm) | `TGTHR-Setup-<version>-win-arm64.exe` |
+| macOS (Apple Silicon) | `TGTHR-<version>-mac-arm64.dmg` |
+| macOS (Intel) | `TGTHR-<version>-mac-x64.dmg` |
+| Linux (x64) | `TGTHR-<version>-linux-x86_64.AppImage` |
 
 The installers are **not code-signed yet**, so your system will warn you:
 
 - **Windows:** "Windows protected your PC" → More info → Run anyway.
-- **macOS:** right-click the app → Open → Open. If macOS says the app is damaged, run `xattr -cr /Applications/Spark.app` in Terminal.
+- **macOS:** right-click the app → Open → Open. If macOS says the app is damaged, run `xattr -cr /Applications/TGTHR.app` in Terminal.
 - **Linux:** make the file executable (`chmod +x`) and run it.
 
 ## Status
@@ -46,7 +46,7 @@ Early and changing quickly. Local models have been tested on one machine (Window
 - Usage figures are the token counts the provider returns. A cost is shown only when the provider itself reports one.
 - The app checks this repository's Releases page for a newer version on start. This can be turned off in Settings > Updates.
 - While installing, the Windows installer downloads the three coding agents from the public npm registry.
-- To list your projects when it opens, Spark looks through your home folder for folders that are projects (ones holding a `.git` folder or a project file such as `package.json`), and reads the recent-folder lists of VS Code, Cursor and similar editors if they are installed. It records only each folder's location, its git branch and when it last changed. The list is kept in Spark's settings file on your computer and is not sent anywhere. On macOS, Documents, Desktop and Downloads are searched only if you choose "Find more projects", because the system asks for permission first.
+- To list your projects when it opens, TGTHR looks through your home folder for folders that are projects (ones holding a `.git` folder or a project file such as `package.json`), and reads the recent-folder lists of VS Code, Cursor and similar editors if they are installed. It records only each folder's location, its git branch and when it last changed. The list is kept in TGTHR's settings file on your computer and is not sent anywhere. On macOS, Documents, Desktop and Downloads are searched only if you choose "Find more projects", because the system asks for permission first.
 
 ## Build from source
 
@@ -60,9 +60,9 @@ npx electron-builder --win --x64
 
 ## Licence
 
-Spark is open source under the [MIT licence](LICENSE).
+TGTHR is open source under the [MIT licence](LICENSE).
 
-The installer also fetches three coding agents from their makers' own official packages (Claude Code, Codex and Kimi Code). Those are separate programs under their makers' terms. They are not part of Spark's source and are not inside the installer.
+The installer also fetches three coding agents from their makers' own official packages (Claude Code, Codex and Kimi Code). Those are separate programs under their makers' terms. They are not part of TGTHR's source and are not inside the installer.
 
 ## Code signing policy
 
@@ -73,18 +73,18 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 - **What is signed:** only installers built from this repository's source by the [Build installers](.github/workflows/build.yml) workflow on GitHub's own build machines. Nothing built on a personal computer is signed.
 - **Committers and reviewers:** [@sychurchilly](https://github.com/sychurchilly). Changes from anyone else arrive as pull requests and are reviewed before they are merged.
 - **Approvers:** [@sychurchilly](https://github.com/sychurchilly). Every release is approved by hand before it is signed.
-- **Privacy policy:** see [Privacy](#privacy). Spark will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, with one exception: it asks GitHub for the latest version number, which can be turned off in Settings > Updates.
+- **Privacy policy:** see [Privacy](#privacy). TGTHR will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, with one exception: it asks GitHub for the latest version number, which can be turned off in Settings > Updates.
 
 ## Installed agents
 
-Spark can hand a request to the coding agent for a plan you already pay for: Claude, ChatGPT / Codex or Kimi. Pick one from the model menu in the message box. A connected plan opens to show the models and thinking levels your account offers, and you can switch between them there. Spark starts the program you installed, talks to it with the [Agent Client Protocol](https://agentclientprotocol.com), and shows its messages, edits and permission requests. The agent uses your own account and plan; Spark never sees or stores your login. Spark keeps these sign-ins apart from any the same tools have elsewhere on the computer: a new installation always starts signed out, and you connect each plan yourself. Changes it makes can be reviewed, kept or undone like any other.
+TGTHR can hand a request to the coding agent for a plan you already pay for: Claude, ChatGPT / Codex or Kimi. Pick one from the model menu in the message box. A connected plan opens to show the models and thinking levels your account offers, and you can switch between them there. TGTHR starts the program you installed, talks to it with the [Agent Client Protocol](https://agentclientprotocol.com), and shows its messages, edits and permission requests. The agent uses your own account and plan; TGTHR never sees or stores your login. TGTHR keeps these sign-ins apart from any the same tools have elsewhere on the computer: a new installation always starts signed out, and you connect each plan yourself. Changes it makes can be reviewed, kept or undone like any other.
 
-## Opening Spark on macOS and Linux
+## Opening TGTHR on macOS and Linux
 
 The builds are not signed yet, so each system asks before running them the first time.
 
-- **macOS:** open the disk image and drag Spark to Applications. The first time, macOS will refuse to open it. Go to System Settings > Privacy & Security, scroll to the message about Spark, and choose Open Anyway.
-- **Linux:** make the AppImage runnable (`chmod +x Spark-*.AppImage`). It needs `libfuse2`, and `curl` for downloads. On Ubuntu 24.04 and later, start it with `--no-sandbox` if it stops with a sandbox error.
+- **macOS:** open the disk image and drag TGTHR to Applications. The first time, macOS will refuse to open it. Go to System Settings > Privacy & Security, scroll to the message about TGTHR, and choose Open Anyway.
+- **Linux:** make the AppImage runnable (`chmod +x TGTHR-*.AppImage`). It needs `libfuse2`, and `curl` for downloads. On Ubuntu 24.04 and later, start it with `--no-sandbox` if it stops with a sandbox error.
 
 ## Tests
 

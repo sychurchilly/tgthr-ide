@@ -238,7 +238,7 @@ function initFamiliar() {
   drawProblems();
   familiarTabs();
   scmChanged();
-  // Changes made outside Spark (a commit or checkout in another window) show up when you come back.
+  // Changes made outside TGTHR (a commit or checkout in another window) show up when you come back.
   window.addEventListener('focus', () => { scmChanged(); });
 }
 

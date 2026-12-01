@@ -134,13 +134,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'win' && vars.STORE_IDENTITY_NAME != ''
         with:
-          name: Spark-store
+          name: TGTHR-store
           path: release/*.appx
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Spark-${{ matrix.target }}
+          name: TGTHR-${{ matrix.target }}
           path: |
             release/*.exe
             release/*.dmg

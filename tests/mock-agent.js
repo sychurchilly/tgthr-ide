@@ -1,4 +1,4 @@
-// A stand-in ACP agent for testing Spark's client: speaks JSON-RPC, one message per line.
+// A stand-in ACP agent for testing TGTHR's client: speaks JSON-RPC, one message per line.
 const path = require('path');
 let buf = '';
 let nextId = 1000;

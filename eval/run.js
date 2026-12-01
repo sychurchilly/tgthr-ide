@@ -1,8 +1,8 @@
 // Scores the prompt improver on a fixed set of requests.
 //   node eval/run.js            (thinking off)
 //   node eval/run.js --think    (thinking on)
-// Needs the orchestrator model running on port 8080 (start Spark, or let this script start it).
-// Each case is checked twice: on what the model wrote by itself, and after Spark's exact-value check.
+// Needs the orchestrator model running on port 8080 (start TGTHR, or let this script start it).
+// Each case is checked twice: on what the model wrote by itself, and after TGTHR's exact-value check.
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
@@ -80,6 +80,6 @@ function check(c, brief, text) {
     if (!finalProblems.length && rawProblems.length) console.log(`        (model alone failed: ${rawProblems.join('; ').slice(0, 140)})`);
     if (process.argv.includes('--show') && brief) console.log(JSON.stringify(brief, null, 1).split('\n').map((l) => '        ' + l).join('\n'));
   }
-  console.log(`\nthinking ${think ? 'on' : 'off'}: model alone ${rawPass}/${cases.length}, with Spark's value check ${finalPass}/${cases.length}, ${Math.round((Date.now() - t0) / 1000)}s total`);
+  console.log(`\nthinking ${think ? 'on' : 'off'}: model alone ${rawPass}/${cases.length}, with TGTHR's value check ${finalPass}/${cases.length}, ${Math.round((Date.now() - t0) / 1000)}s total`);
   servers?.stopAll();
 })().catch((e) => { console.error(e); process.exit(1); });

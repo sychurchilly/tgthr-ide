@@ -110,7 +110,7 @@ function choosePalette() {
   });
 }
 
-// Every action in Spark, for the command palette (Ctrl+Shift+P). Shortcuts listed are the real ones.
+// Every action in TGTHR, for the command palette (Ctrl+Shift+P). Shortcuts listed are the real ones.
 function commandList() {
   const click = (id) => () => $(id).click();
   const mod = api.platform === 'darwin' ? 'Cmd' : 'Ctrl';
@@ -480,7 +480,7 @@ async function loadPreview() {
   msg.hidden = true;
   frame.hidden = false;
   pv.isFile = r.isFile;
-  // A page opened from the project folder is kept separate from Spark's own window. A local web
+  // A page opened from the project folder is kept separate from TGTHR's own window. A local web
   // server keeps its own storage and cookies, which is safe because it is a different site.
   frame.setAttribute('sandbox', r.isFile ? 'allow-scripts allow-forms allow-modals' : 'allow-scripts allow-same-origin allow-forms allow-modals');
   frame.src = r.src;
@@ -703,7 +703,7 @@ function updateMeter(info) {
   m.classList.toggle('warn', pct >= 50);
   $('ctx-fill').style.width = `${pct}%`;
   $('ctx-bar').classList.toggle('warn', pct >= 50);
-  m.title = `This chat is using about ${info.used.toLocaleString()} of the model's ${info.limit.toLocaleString()} tokens of memory. Spark summarises the chat automatically when it passes 60%. Compact does it now.`;
+  m.title = `This chat is using about ${info.used.toLocaleString()} of the model's ${info.limit.toLocaleString()} tokens of memory. TGTHR summarises the chat automatically when it passes 60%. Compact does it now.`;
   $('compact').disabled = info.turns < 1;
 }
 async function refreshContext() {
@@ -974,11 +974,11 @@ function hideCheck() { $('activity-check').hidden = true; }
 async function runProjectCheck(asked = false) {
   let c;
   try { c = await api.checkGet(); } catch { return; }
-  if (!c || !c.command) { if (asked) notice('Spark did not find a test command for this project. Set one in Settings, under Assistant.'); return; }
+  if (!c || !c.command) { if (asked) notice('TGTHR did not find a test command for this project. Set one in Settings, under Assistant.'); return; }
   if (!asked && !c.confirmed) {
     const ok = await window.uiConfirm({
       title: 'Run checks after changes?',
-      body: [`Spark found this project's check: ${c.command}`, 'It can run each time the assistant changes files and show whether it passed. You can change this in Settings, under Assistant.'],
+      body: [`TGTHR found this project's check: ${c.command}`, 'It can run each time the assistant changes files and show whether it passed. You can change this in Settings, under Assistant.'],
       ok: 'Run it',
       cancel: 'Not for this project',
     });

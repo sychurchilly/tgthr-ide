@@ -3,7 +3,7 @@
 //
 // The three values below come from Partner Center after the app's name has been reserved
 // (Product identity page). Give them as environment variables:
-//   STORE_IDENTITY_NAME   "Package/Identity/Name"            for example 12345Publisher.Spark
+//   STORE_IDENTITY_NAME   "Package/Identity/Name"            for example 12345Publisher.TGTHR
 //   STORE_PUBLISHER       "Package/Identity/Publisher"       for example CN=01234567-89AB-CDEF-0123-456789ABCDEF
 //   STORE_PUBLISHER_NAME  "Package/Properties/PublisherDisplayName"
 // Usage: node scripts/build-store.js [x64|arm64]

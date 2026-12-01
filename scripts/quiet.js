@@ -1,6 +1,6 @@
 // Runs an agent's program so that nothing it starts ever shows a window.
 //
-//   Spark.exe scripts/quiet.js <the agent's script> [its arguments...]
+//   TGTHR.exe scripts/quiet.js <the agent's script> [its arguments...]
 //
 // The agents are command-line tools. Started from a desktop app on Windows, each helper program
 // they launch would briefly open its own console window. This makes every program started from

@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; worker-src 'self' blob:; connect-src 'none'; frame-src http://localhost:* http://127.0.0.1:* file:">
-  <title>Spark</title>
+  <title>TGTHR</title>
   <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header id="titlebar">
-    <div class="brand"><span class="brand-mark"></span>Spark</div>
+    <div class="brand"><span class="brand-mark"></span>TGTHR</div>
     <button id="project-name" class="ghost" title="Show this project in File Explorer" hidden></button>
     <span class="spacer"></span>
     <button id="settings-open" class="ghost" title="Settings (Ctrl+,)">Settings</button>
@@ -33,7 +33,7 @@
         </div>
         <button id="new-file" class="ph-link" title="Create a file or a folder in this project" hidden><svg class="fi" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6"/><path d="M12 18v-6"/></svg><span>New File or Folder</span></button>
         <button id="open-folder" class="ph-link" title="Open a folder as a project (Ctrl+O)"><svg class="fi" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg><span>Open a Folder</span></button>
-        <button id="new-project" class="ph-link" title="Start a new project in Spark's projects folder" hidden><svg class="fi" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg><span>New Project</span></button>
+        <button id="new-project" class="ph-link" title="Start a new project in TGTHR's projects folder" hidden><svg class="fi" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg><span>New Project</span></button>
       </div>
       <div id="tree"></div>
     </aside>
@@ -64,7 +64,7 @@
         <div id="allchanges" hidden></div>
         <div id="welcome">
           <div class="welcome-card">
-            <div class="welcome-title">Spark</div>
+            <div class="welcome-title">TGTHR</div>
             <p id="welcome-text">Open a folder to start.</p>
             <button id="welcome-open" class="primary">Open folder</button>
             <div id="recents"></div>

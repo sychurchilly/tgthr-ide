@@ -1,5 +1,5 @@
 'use strict';
-// Spark's own pop-ups. Every question the app asks is drawn inside the window, in the app's style;
+// TGTHR's own pop-ups. Every question the app asks is drawn inside the window, in the app's style;
 // nothing uses the operating system's message boxes.
 
 // Ask a yes/no question. Resolves true if the main button is chosen, false otherwise.

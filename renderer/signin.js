@@ -1,8 +1,8 @@
 'use strict';
 // Signing in to an agent whose sign-in is a command-line step (Claude, Kimi). The agent's own
-// sign-in command runs out of sight: it opens the maker's page in the browser, and Spark simply
+// sign-in command runs out of sight: it opens the maker's page in the browser, and TGTHR simply
 // waits until the agent reports that it is signed in. Nothing is shown except a line of status on
-// the row where the button was pressed. Spark never sees the login.
+// the row where the button was pressed. TGTHR never sees the login.
 
 let signinSink = null; // receives what the running sign-in prints
 let signinWired = false;

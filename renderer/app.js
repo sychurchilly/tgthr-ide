@@ -11,7 +11,7 @@ const el = (tag, cls, text) => {
 };
 
 let lastUserKey = 0; // when the user last pressed a key, so the assistant does not switch files mid-typing
-let atHome = false; // true while no project is open (Spark is working in its own folder)
+let atHome = false; // true while no project is open (TGTHR is working in its own folder)
 let editor = null;
 let diffEditor = null;
 let hasFolder = false;
@@ -714,7 +714,7 @@ async function applyState(state) {
   atHome = !!state.home;
   $('project-name').textContent = state.name || '';
   $('project-name').hidden = true; // the title bar shows only the product name; the folder is shown above the files
-  $('close-project').hidden = !hasFolder || atHome; // Spark's own folder is not a project to close
+  $('close-project').hidden = !hasFolder || atHome; // TGTHR's own folder is not a project to close
   const where = $('reveal-folder');
   where.hidden = !hasFolder;
   // Shown as "parent / name": enough to tell projects apart without the whole path.
@@ -724,7 +724,7 @@ async function applyState(state) {
   $('new-file').hidden = !hasFolder;
   $('open-folder').hidden = false;
   if (typeof renderRecents === 'function') renderRecents();
-  document.title = state.name ? `${state.name} — Spark` : 'Spark';
+  document.title = state.name ? `${state.name} — TGTHR` : 'TGTHR';
   $('welcome-text').textContent = !hasFolder ? 'Open a folder to start.' : atHome ? 'No project is open. Open a folder, or ask the assistant on the right.' : 'Pick a file on the left, or ask the assistant on the right.';
   $('welcome-open').hidden = hasFolder;
   if (!hasFolder) { $('tree').textContent = ''; $('tree').append(el('div', 'tree-empty', 'No folder open.')); return; }
@@ -743,7 +743,7 @@ function closeAllTabs() {
   saveUi();
 }
 
-// Close the project: go back to Spark's own folder and the first screen.
+// Close the project: go back to TGTHR's own folder and the first screen.
 async function closeProject() {
   if (busy) return notice('The assistant is still working. Wait for it to finish, or stop it, then close the project.');
   const state = await api.getState();
@@ -1215,7 +1215,7 @@ async function start() {
   $('send').onclick = sendMessage;
   window.addEventListener('keydown', () => { lastUserKey = Date.now(); }, true);
   window.addEventListener('focus', () => { refreshCleanTabs(); });
-  // Files changed outside Spark while it is open.
+  // Files changed outside TGTHR while it is open.
   let fsBusy = false;
   let fsAgain = null;
   const onFsChanged = async (info) => {
@@ -1239,7 +1239,7 @@ async function start() {
       if (dirty().length && $('autosave-toggle').classList.contains('on')) { for (const t of dirty()) { try { await saveTab(t); } catch { /* asked about below */ } } }
       const left = dirty();
       if (left.length) {
-        const ok = await uiConfirm({ title: 'Close without saving?', body: [left.map((t) => t.path).slice(0, 6).join(', '), 'These files have changes that have not been saved.'], ok: 'Close anyway', cancel: 'Keep Spark open', danger: true });
+        const ok = await uiConfirm({ title: 'Close without saving?', body: [left.map((t) => t.path).slice(0, 6).join(', '), 'These files have changes that have not been saved.'], ok: 'Close anyway', cancel: 'Keep TGTHR open', danger: true });
         if (!ok) return api.closeAnswer(false);
       }
       api.closeAnswer(true);

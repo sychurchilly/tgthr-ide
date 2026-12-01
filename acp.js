@@ -2,25 +2,25 @@
 // as a background process and talk to it with the Agent Client Protocol (JSON-RPC, one message per
 // line, over the process's input and output).
 //
-// The agent signs in with the user's own account through its own tool. Spark never sees, stores or
+// The agent signs in with the user's own account through its own tool. TGTHR never sees, stores or
 // passes on a login: it only starts the program the user installed and shows what it does.
 
 const { spawn, execFile, execFileSync } = require('child_process');
 const fsp = require('fs/promises');
 const path = require('path');
 
-// Where Spark keeps the agents it installs, and what it runs them with. Spark's own program can act
+// Where TGTHR keeps the agents it installs, and what it runs them with. TGTHR's own program can act
 // as the JavaScript runtime, so nothing else (Node.js, npm) has to be on the computer.
 const home = { dir: '', runtime: process.execPath, npmCli: '' };
 // Every agent script is started through this, so no program it launches ever shows a window.
 const QUIET = path.join(__dirname, 'scripts', 'quiet.js');
 function configure({ agentsDir, runtime, npmCli }) { home.dir = agentsDir; if (runtime) home.runtime = runtime; home.npmCli = npmCli || ''; }
 
-// ----- Spark's own sign-ins -----
-// Each agent is told to keep its settings and its sign-in in a folder that belongs to Spark, so a
+// ----- TGTHR's own sign-ins -----
+// Each agent is told to keep its settings and its sign-in in a folder that belongs to TGTHR, so a
 // sign-in made elsewhere on the computer (the same tool in a terminal, another editor) is never
-// picked up: the person signs in from Spark, once per installation. Spark only names the folder;
-// what the tool stores inside it is the tool's own business and Spark never opens it.
+// picked up: the person signs in from TGTHR, once per installation. TGTHR only names the folder;
+// what the tool stores inside it is the tool's own business and TGTHR never opens it.
 const accountsDir = () => (home.dir ? path.join(path.dirname(home.dir), 'accounts') : '');
 const ACCOUNT_VARS = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', kimi: 'KIMI_CODE_HOME' };
 // Keys and tokens in the environment would also count as "signed in" without anyone choosing to.
@@ -45,7 +45,7 @@ function forgetAccounts() {
   try { require('fs').rmSync(base, { recursive: true, force: true }); return true; } catch { return false; }
 }
 
-// Each agent: the official package Spark installs, the program inside it that speaks the protocol,
+// Each agent: the official package TGTHR installs, the program inside it that speaks the protocol,
 // and roughly how much it downloads.
 const AGENTS = {
   claude: {
@@ -99,7 +99,7 @@ function which(program) {
   return p;
 }
 
-// ----- the copy Spark installed -----
+// ----- the copy TGTHR installed -----
 const agentDir = (id) => path.join(home.dir, id);
 // The script inside an installed package that a given command name starts, or '' if it is not there.
 function binOf(dir, pkg, bin) {
@@ -114,7 +114,7 @@ function binOf(dir, pkg, bin) {
 // An agent counts as installed only once its fetch has finished: the files appear long before that.
 const localEntry = (id) => (home.dir && AGENTS[id] && !require('fs').existsSync(path.join(agentDir(id), '.installing')) ? binOf(agentDir(id), AGENTS[id].entry[0], AGENTS[id].entry[1]) : '');
 
-// How to start an agent: Spark's own copy if it has one, otherwise one already on the computer.
+// How to start an agent: TGTHR's own copy if it has one, otherwise one already on the computer.
 function resolveAgent(id) {
   const spec = AGENTS[id];
   const script = localEntry(id);
@@ -203,7 +203,7 @@ class AcpAgent {
     this.child = spawn(c.shell ? [c.cmd, ...c.args].map(q).join(' ') : c.cmd, c.shell ? [] : c.args, {
       cwd: this.root,
       env: agentEnv(c.env || {}),
-      shell: c.shell, // tools found on the computer are .cmd files on Windows; Spark's own copies are started directly
+      shell: c.shell, // tools found on the computer are .cmd files on Windows; TGTHR's own copies are started directly
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -272,7 +272,7 @@ class AcpAgent {
       else if (msg.method === 'session/request_permission') result = await this.onPermission(msg.params || {});
       else if (msg.method === 'fs/read_text_file') result = await this.readFile(msg.params || {});
       else if (msg.method === 'fs/write_text_file') result = await this.writeFile(msg.params || {});
-      else if (isRequest) { this.write({ id: msg.id, error: { code: -32601, message: `Spark does not support ${msg.method}.` } }); return; }
+      else if (isRequest) { this.write({ id: msg.id, error: { code: -32601, message: `TGTHR does not support ${msg.method}.` } }); return; }
       if (isRequest) this.write({ id: msg.id, result: result || {} });
     } catch (err) {
       if (isRequest) { try { this.write({ id: msg.id, error: { code: -32603, message: String(err.message || err) } }); } catch { /* gone */ } }
@@ -290,7 +290,7 @@ class AcpAgent {
 
   async readFile({ path: p, line, limit }) {
     const rel = this.inProject(p);
-    if (!rel) throw new Error('Spark only gives agents access to files inside the open project.');
+    if (!rel) throw new Error('TGTHR only gives agents access to files inside the open project.');
     let text = await fsp.readFile(path.join(this.root, rel), 'utf8');
     if (line || limit) {
       const lines = text.split('\n');
@@ -302,7 +302,7 @@ class AcpAgent {
 
   async writeFile({ path: p, content }) {
     const rel = this.inProject(p);
-    if (!rel) throw new Error('Spark only lets agents write files inside the open project.');
+    if (!rel) throw new Error('TGTHR only lets agents write files inside the open project.');
     if (this.turn) await this.turn.beforeChange(rel, this.before(rel));
     const abs = path.join(this.root, rel);
     await fsp.mkdir(path.dirname(abs), { recursive: true });
@@ -475,7 +475,7 @@ class AcpAgent {
     const init = await this.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false },
-      clientInfo: { name: 'spark', title: 'Spark', version: this.clientVersion },
+      clientInfo: { name: 'spark', title: 'TGTHR', version: this.clientVersion },
     }, 120000);
     const methods = Array.isArray(init && init.authMethods) ? init.authMethods : [];
     const open = () => this.request('session/new', { cwd: this.root, mcpServers: [] }, 120000);
@@ -567,8 +567,8 @@ function folderBytes(dir) {
   return n;
 }
 
-// How to start one of an agent's own commands from Spark's copy: the program and its first arguments.
-// null when Spark has no copy of it.
+// How to start one of an agent's own commands from TGTHR's copy: the program and its first arguments.
+// null when TGTHR has no copy of it.
 function cliCommand(cli) {
   const fsx = require('fs');
   if (cli === 'claude') {
@@ -584,7 +584,7 @@ function cliCommand(cli) {
 }
 
 // Small launchers so each agent's own command (for example "claude auth login") works by name in
-// Spark's terminal, which has this folder on its path.
+// TGTHR's terminal, which has this folder on its path.
 function writeLaunchers() {
   const fsx = require('fs');
   const bin = path.join(home.dir, 'bin');
@@ -630,7 +630,7 @@ async function folderBytesAsync(dir) {
 }
 
 const installing = new Map(); // id -> promise
-// Fetch an agent's official package into Spark's own folder. onProgress(bytesSoFar) while it downloads.
+// Fetch an agent's official package into TGTHR's own folder. onProgress(bytesSoFar) while it downloads.
 function installAgent(id, onProgress = () => {}) {
   const spec = AGENTS[id];
   if (!spec) return Promise.reject(new Error('Unknown agent.'));
@@ -662,10 +662,10 @@ function installAgent(id, onProgress = () => {}) {
   return job;
 }
 
-// The agents Spark has not fetched yet.
+// The agents TGTHR has not fetched yet.
 const missingAgents = () => Object.keys(AGENTS).filter((id) => !localEntry(id));
 
-// Fetch every agent that is not here yet, one after another. Used while Spark is being installed
+// Fetch every agent that is not here yet, one after another. Used while TGTHR is being installed
 // and, as a fallback, the first time it starts. report({ id, name, state, bytes, message }).
 async function installMissing(report = () => {}) {
   const out = { installed: [], failed: [] };
@@ -684,7 +684,7 @@ async function installMissing(report = () => {}) {
   return out;
 }
 
-// A folder left behind by an agent Spark no longer offers.
+// A folder left behind by an agent TGTHR no longer offers.
 function removeRetired() {
   if (!home.dir) return;
   for (const old of ['gemini', 'qwen']) { try { require('fs').rmSync(agentDir(old), { recursive: true, force: true }); require('fs').rmSync(path.join(home.dir, 'bin', process.platform === 'win32' ? `${old}.cmd` : old), { force: true }); } catch { /* nothing to remove */ } }
@@ -699,15 +699,15 @@ function removeAgent(id) {
   return true;
 }
 
-const INIT = (version) => ({ protocolVersion: 1, clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false }, clientInfo: { name: 'spark', title: 'Spark', version } });
+const INIT = (version) => ({ protocolVersion: 1, clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false }, clientInfo: { name: 'spark', title: 'TGTHR', version } });
 
 // ----- which account, and signing out -----
-// Run one of an agent's own commands (through Spark's launcher for it) and return what it prints.
+// Run one of an agent's own commands (through TGTHR's launcher for it) and return what it prints.
 function runCli(cli, args, timeoutMs = 45000) {
   return new Promise((resolve) => {
     const done = (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout || ''}${stderr || ''}` });
     const c = cliCommand(cli);
-    // Spark's own copy is started directly, so odd characters in the user's folder name cannot break it.
+    // TGTHR's own copy is started directly, so odd characters in the user's folder name cannot break it.
     if (c) return execFile(c.cmd, [...c.args, ...args], { windowsHide: true, timeout: timeoutMs, env: agentEnv(c.env) }, done);
     const file = which(cli);
     if (!file) return resolve({ ok: false, out: '' });
@@ -716,7 +716,7 @@ function runCli(cli, args, timeoutMs = 45000) {
   });
 }
 
-// Who is signed in, as far as the agent's own status command says. Spark reads only what the
+// Who is signed in, as far as the agent's own status command says. TGTHR reads only what the
 // tool chooses to print; it never opens the tool's stored login.
 async function accountInfo(id) {
   if (id === 'claude') {
@@ -736,8 +736,8 @@ async function accountInfo(id) {
   return null; // Kimi does not say which account is signed in
 }
 
-// Sign an agent out with its own command. This is the sign-in made from Spark; the same tool used
-// outside Spark has its own and is not touched.
+// Sign an agent out with its own command. This is the sign-in made from TGTHR; the same tool used
+// outside TGTHR has its own and is not touched.
 async function signOut(id, cwd, version) {
   if (id === 'claude') { await runCli('claude', ['auth', 'logout']); return true; }
   if (id === 'codex') { await runCli('codex', ['logout']); return true; }
@@ -789,7 +789,7 @@ async function accountStatus(id, cwd, version) {
 
 // Start the agent's own sign-in. Where the agent can do it itself, it opens the vendor's page in
 // the browser and this resolves once that finishes. Otherwise the caller runs the returned command
-// in the terminal, which is that tool's own sign-in too. Spark never sees the login either way.
+// in the terminal, which is that tool's own sign-in too. TGTHR never sees the login either way.
 let signingIn = null; // the agent process carrying out a sign-in of its own, so it can be cancelled
 function cancelSignIn() { const a = signingIn; signingIn = null; if (a) a.dispose(); }
 
@@ -811,7 +811,7 @@ async function signIn(id, cwd, version) {
 }
 
 // ----- model and thinking level inside a plan -----
-// Each agent says what can be chosen (its "config options"). Spark shows two of them: the model and
+// Each agent says what can be chosen (its "config options"). TGTHR shows two of them: the model and
 // the thinking level. The lists are the agent's own, so they are whatever the person's plan offers.
 const optionCache = new Map(); // agent id -> what it last offered
 let prefs = {};                // agent id -> { model, level }: what the person chose

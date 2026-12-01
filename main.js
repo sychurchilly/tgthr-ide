@@ -29,7 +29,7 @@ let saveTimer = null;
 let approvalSeq = 0;
 let inlineAbort = null;
 
-const RULES_TEMPLATE = `# Project rules for Spark
+const RULES_TEMPLATE = `# Project rules for TGTHR
 
 Everything in this file is given to the AI on every request. Keep it short.
 
@@ -65,7 +65,7 @@ function startTerm(cols, rows) {
     cols: Math.max(2, cols | 0) || 80,
     rows: Math.max(1, rows | 0) || 24,
     cwd: ws ? ws.root : app.getPath('home'),
-    // The agents Spark installed can be run by name here (for example "claude auth login").
+    // The agents TGTHR installed can be run by name here (for example "claude auth login").
     env: acp.agentEnv({ PATH: `${acp.launcherDir()}${path.delimiter}${process.env.PATH || process.env.Path || ''}` }),
   });
   term = p;
@@ -75,6 +75,8 @@ function startTerm(cols, rows) {
 
 // ---------- app state (last folder, window size) ----------
 
+// Bring across the data of a copy installed under the app's earlier name, before anything reads it.
+if (!process.env.SPARK_USER_DATA) { try { require('./migrate.js').moveOldData(app.getPath('userData')); } catch { /* start fresh */ } }
 const userDir = (...parts) => path.join(app.getPath('userData'), ...parts);
 // Settings and window state. Read once and kept in memory; written to a temporary file and moved
 // into place, with the previous copy kept as a backup. A read that fails (a file half-written by a
@@ -152,7 +154,7 @@ function cloudBackend() {
 // null means "use the local models".
 function backendFor(mode) {
   if (String(mode || '').startsWith('agent:')) {
-    // A subscription plan answers chat requests only. For the small jobs Spark does itself
+    // A subscription plan answers chat requests only. For the small jobs TGTHR does itself
     // (editing a selection), use the local models or an API key if there is one.
     if (localReady()) return null;
     try { return cloudBackend(); } catch { throw new Error('This needs a local model or an API key. A subscription plan can only be used from the chat.'); }
@@ -211,14 +213,14 @@ function signInOpenRouter() {
       setTimeout(() => server.close(), 500);
       if (err) reject(err); else resolve(value);
     };
-    const page = (title, text) => `<!doctype html><meta charset="utf-8"><title>Spark</title><body style="font-family:system-ui;background:#0d0e10;color:#e4e6eb;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center"><h2>${title}</h2><p style="color:#8b919c">${text}</p></div></body>`;
+    const page = (title, text) => `<!doctype html><meta charset="utf-8"><title>TGTHR</title><body style="font-family:system-ui;background:#0d0e10;color:#e4e6eb;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div style="text-align:center"><h2>${title}</h2><p style="color:#8b919c">${text}</p></div></body>`;
     const server = http.createServer(async (req, res) => {
       const url = new URL(req.url, 'http://localhost');
       if (url.pathname !== '/callback') { res.writeHead(404); res.end(); return; }
       const code = url.searchParams.get('code');
       if (!code || url.searchParams.get('state') !== state) {
         res.writeHead(400, { 'Content-Type': 'text/html' });
-        res.end(page('Sign-in did not complete', 'Go back to Spark and try again.'));
+        res.end(page('Sign-in did not complete', 'Go back to TGTHR and try again.'));
         return finish(new Error('The sign-in was cancelled or did not match this request.'));
       }
       try {
@@ -232,11 +234,11 @@ function signInOpenRouter() {
         if (!r.ok || !j.key) throw new Error(`OpenRouter did not issue a key (${r.status}).`);
         const saved = secrets.set('openrouter', j.key);
         res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end(page('Signed in', 'You can close this tab and go back to Spark.'));
+        res.end(page('Signed in', 'You can close this tab and go back to TGTHR.'));
         finish(null, { saved });
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'text/html' });
-        res.end(page('Sign-in failed', 'Go back to Spark and try again.'));
+        res.end(page('Sign-in failed', 'Go back to TGTHR and try again.'));
         finish(err);
       }
     });
@@ -455,7 +457,7 @@ const sendAgentEvent = (event) => {
   if (event.type === 'brief_log') return logBrief(event.record);
   record(event);
   toWindow('agent:event', event);
-  // If Spark is in the background, flash its taskbar button when it finishes or needs an answer.
+  // If TGTHR is in the background, flash its taskbar button when it finishes or needs an answer.
   if (['done', 'error', 'approval', 'brief_review'].includes(event.type) && win && !win.isDestroyed() && !win.isFocused()) win.flashFrame(true);
 };
 
@@ -505,11 +507,11 @@ function setRoot(root) {
   watchProject();
 }
 
-// ----- noticing changes made outside Spark -----
+// ----- noticing changes made outside TGTHR -----
 // A git pull, a formatter, another editor: the file list and open tabs follow along without the
 // window having to be clicked first. Linux is left out: watching a whole folder tree there means
 // one watcher per folder, which is too heavy for large projects (the list still refreshes when
-// Spark is brought to the front).
+// TGTHR is brought to the front).
 let projectWatch = null;
 let watchTimer = null;
 let watchGitOnly = true;
@@ -532,10 +534,10 @@ function watchProject() {
   } catch { projectWatch = null; /* a drive that cannot be watched: refresh on focus still works */ }
 }
 
-// Where Spark works when no folder has been opened: DocumentsSpark Projects.
+// Where TGTHR works when no folder has been opened: DocumentsSpark Projects.
 let defaultDirCache = ''; // worked out once per run
 // ----- projects already on this computer -----
-// Looked for quietly in the background; the list is kept in Spark's own settings file.
+// Looked for quietly in the background; the list is kept in TGTHR's own settings file.
 const projects = require('./projects.js');
 let projectScan = null;
 function refreshProjects(deep = false) {
@@ -543,7 +545,7 @@ function refreshProjects(deep = false) {
   const st = loadState();
   const wantDeep = deep || !!(st.projects && st.projects.deep);
   const own = defaultProjectDir();
-  let made = []; // projects created in Spark's own folder
+  let made = []; // projects created in TGTHR's own folder
   try { made = fs.readdirSync(own, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => path.join(own, e.name)); } catch { /* none */ }
   projectScan = projects.scan({ deep: wantDeep, exclude: [app.getPath('userData')], never: [own], extra: [...(st.recents || []), ...made] })
     .then((list) => { saveState({ projects: { list, at: Date.now(), deep: wantDeep } }); toWindow('projects:changed', {}); return list; })
@@ -556,7 +558,7 @@ function defaultProjectDir() {
   if (defaultDirCache) return defaultDirCache;
   const choices = [];
   // Documents can be missing or point at a disconnected network folder; asking for it can throw.
-  if (!process.env.SPARK_USER_DATA) { try { choices.push(path.join(app.getPath('documents'), 'Spark Projects')); } catch { /* fall through to Spark's own folder */ } }
+  if (!process.env.SPARK_USER_DATA) { try { const docs = app.getPath('documents'); const old = path.join(docs, 'Spark Projects'); const now = path.join(docs, 'TGTHR Projects'); choices.push(fs.existsSync(old) && !fs.existsSync(now) ? old : now); } catch { /* fall through to TGTHR's own folder */ } }
   choices.push(userDir('Projects'));
   for (const dir of choices) {
     try { fs.mkdirSync(dir, { recursive: true }); defaultDirCache = dir; return dir; } catch { /* try the next place */ }
@@ -565,7 +567,7 @@ function defaultProjectDir() {
   return defaultDirCache;
 }
 
-// home: true while working in Spark's own folder, which is what "no project open" means.
+// home: true while working in TGTHR's own folder, which is what "no project open" means.
 // What to run to check a project, worked out from the files it contains.
 function detectCheck(root) {
   const has = (f) => fs.existsSync(path.join(root, f));
@@ -705,7 +707,7 @@ function registerIpc() {
   ipcMain.handle('agent:reset', () => { need(); acp.disposeAll(); startNewChat(); return true; });
   ipcMain.handle('acp:list', () => acp.listAgents());
   const agentScratch = () => { const d = userDir('agent-check'); fs.mkdirSync(d, { recursive: true }); return d; };
-  // ----- sign-in inside Spark: the agent's own sign-in command, shown in a dialog -----
+  // ----- sign-in inside TGTHR: the agent's own sign-in command, shown in a dialog -----
   let signProc = null;
   let signText = ''; // what the current sign-in has printed, with colour codes removed
   const stopSignIn = () => { const p = signProc; signProc = null; if (p) { try { p.kill(); } catch { /* already ended */ } } };
@@ -864,8 +866,8 @@ function registerIpc() {
   ipcMain.handle('rules:open', async () => {
     need();
     for (const name of RULES_FILES) if (await ws.exists(name)) return name;
-    await ws.writeText('SPARK.md', RULES_TEMPLATE);
-    return 'SPARK.md';
+    await ws.writeText('TGTHR.md', RULES_TEMPLATE);
+    return 'TGTHR.md';
   });
 
   // Checkpoints: put the project's files back to how they were before a message.
@@ -1239,13 +1241,13 @@ if (!app.requestSingleInstanceLock()) {
       emit: (snapshot) => toWindow('servers:status', snapshot),
     });
     const start = process.env.SPARK_ROOT || loadState().root;
-    // With no folder chosen yet, work out of Spark's own projects folder so the editor is usable straight away.
+    // With no folder chosen yet, work out of TGTHR's own projects folder so the editor is usable straight away.
     setRoot(start && fs.existsSync(start) ? start : defaultProjectDir());
     setTimeout(() => refreshProjects(), 1500); // after the window is up; nothing waits for it
     acp.configure({ agentsDir: userDir('agents'), runtime: process.execPath, npmCli: path.join(__dirname, 'node_modules', 'npm', 'bin', 'npm-cli.js') });
     acp.setPrefs(loadState().agentPrefs);
     acp.removeRetired();
-    try { if (!acp.missingAgents().length || fs.existsSync(acp.launcherDir())) acp.writeLaunchers(); } catch { /* rewritten on the next install */ } // keep the launchers pointing at this copy of Spark
+    try { if (!acp.missingAgents().length || fs.existsSync(acp.launcherDir())) acp.writeLaunchers(); } catch { /* rewritten on the next install */ } // keep the launchers pointing at this copy of TGTHR
     registerIpc();
     if (getSettings().setupDone) startMain(); else createSetupWindow();
     sensors = new Sensors((snapshot) => toWindow('sensors', snapshot));
@@ -1256,7 +1258,7 @@ if (!app.requestSingleInstanceLock()) {
       // Nothing can be shown in a window that never opened: say what happened and quit cleanly, so
       // the next start is not blocked by a hidden copy still running.
       try { fs.appendFileSync(userDir('errors.log'), `${new Date().toISOString()} (startup) ${err && err.stack ? err.stack : err}\n`); } catch { /* nowhere to write */ }
-      try { dialog.showErrorBox('Spark could not start', `${err && err.message ? err.message : err}\n\nDetails were saved to errors.log in Spark's data folder.`); } catch { /* no display */ }
+      try { dialog.showErrorBox('TGTHR could not start', `${err && err.message ? err.message : err}\n\nDetails were saved to errors.log in TGTHR's data folder.`); } catch { /* no display */ }
       app.exit(1);
    }
   });

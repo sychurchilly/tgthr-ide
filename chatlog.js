@@ -8,7 +8,7 @@ const time = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s}s` 
 
 function chatToMarkdown({ root, chat, agentState }) {
   const out = [];
-  out.push(`# Spark chat log: ${chat.title || 'Untitled chat'}`, '');
+  out.push(`# TGTHR chat log: ${chat.title || 'Untitled chat'}`, '');
   out.push(`- Project: ${root}`);
   out.push(`- Started: ${new Date(chat.createdAt).toLocaleString()}`);
   out.push(`- Exported: ${new Date().toLocaleString()}`);

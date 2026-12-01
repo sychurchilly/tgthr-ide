@@ -128,7 +128,7 @@ async function useCloudProvider(p) {
 const accountState = {}; // agent id -> last known status
 let accountsWatched = false;
 
-// Run a command in Spark's own terminal, where the tool's sign-in or install takes place.
+// Run a command in TGTHR's own terminal, where the tool's sign-in or install takes place.
 async function runInTerminal(command) {
   if (window.SETUP_WINDOW) { cloudInfo = await api.settingsSet({ pendingSignIn: command }); return 'later'; }
   closeSettings();
@@ -213,7 +213,7 @@ async function checkAgents(force = false) {
 }
 
 function renderAccounts(box, bare = false) {
-  if (!bare) box.append(el('div', 'shint sintro', 'Use the plans you already have. Sign in on each maker\'s own page; Spark never sees or stores your login.'));
+  if (!bare) box.append(el('div', 'shint sintro', 'Use the plans you already have. Sign in on each maker\'s own page; TGTHR never sees or stores your login.'));
   const list = el('div', 'acct-list');
   box.append(list);
   const draw = () => {
@@ -247,7 +247,7 @@ function renderAccounts(box, bare = false) {
         if (!window.SETUP_WINDOW) btn('Use', 'ghost', async () => { closeSettings(); await useAgent(a); });
         btn('Sign out', 'ghost', async () => {
           const who = st.account && st.account.name ? ` (${st.account.name})` : '';
-          if (!(await uiConfirm({ title: `Sign out of ${a.name}?`, body: [`This signs Spark out of the ${a.maker} account${who}.`, 'You can sign in again, with the same account or a different one.'], ok: 'Sign out', danger: true }))) return;
+          if (!(await uiConfirm({ title: `Sign out of ${a.name}?`, body: [`This signs TGTHR out of the ${a.maker} account${who}.`, 'You can sign in again, with the same account or a different one.'], ok: 'Sign out', danger: true }))) return;
           accountState[a.id] = { working: 'Signing out…' };
           draw();
           accountState[a.id] = await api.acpSignOut(a.id);
@@ -265,7 +265,7 @@ function renderAccounts(box, bare = false) {
       list.append(row);
     }
   };
-  // One button does the whole thing: fetch the agent if Spark does not have it yet, then start its sign-in.
+  // One button does the whole thing: fetch the agent if TGTHR does not have it yet, then start its sign-in.
   const signInTo = async (a) => { const ok = await linkAgent(a); if (ok && window.SETUP_WINDOW) rememberAgentMode(`agent:${a.id}`); }; // start the editor on the plan just linked
   const check = async (a, force) => {
     const cur = accountState[a.id];
@@ -325,7 +325,7 @@ let drawPlans = null; // redraws the "Your plans" part of the open menu
 function updateModelMenu() { if (drawPlans && document.getElementById('model-menu')) drawPlans(); }
 
 // ----- the model and thinking level inside a plan -----
-// The lists come from the plan itself once it is signed in; Spark only shows them.
+// The lists come from the plan itself once it is signed in; TGTHR only shows them.
 let openPlan = '';      // the plan whose models are showing in the menu
 let allModels = false;  // "More models" was pressed
 const levelName = (c) => (/^x-?high$/i.test(c.value) ? 'Extra' : `${c.name.charAt(0).toUpperCase()}${c.name.slice(1)}`);
@@ -570,7 +570,7 @@ function providerCard(p, rerender) {
     if (!cloudInfo.settings.provider) cloudInfo = await api.settingsSet({ provider: p.id });
     rerender();
     syncMode();
-    if (!r.saved) notice('This computer has no secure storage for keys, so the key is kept only until you close Spark.');
+    if (!r.saved) notice('This computer has no secure storage for keys, so the key is kept only until you close TGTHR.');
   });
   key.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
   keyRow.append(key, save);
@@ -579,7 +579,7 @@ function providerCard(p, rerender) {
   const links = el('div', 'prow plinks');
   if (p.signIn) {
     const b = el('button', 'primary', p.hasKey ? 'Sign in again' : 'Sign in');
-    b.title = `Opens ${p.name} in your browser. After you approve, Spark is connected: no key to copy.`;
+    b.title = `Opens ${p.name} in your browser. After you approve, TGTHR is connected: no key to copy.`;
     b.onclick = () => run(async () => {
       b.disabled = true;
       say('Waiting for you to approve in your browser…');
@@ -652,7 +652,7 @@ function providerCard(p, rerender) {
 function renderProviders(container) {
   const draw = () => {
     container.textContent = '';
-    if (!cloudInfo.secureStorage) container.append(el('div', 'shint bad', 'This computer has no secure storage for keys. Keys you enter are kept only until you close Spark.'));
+    if (!cloudInfo.secureStorage) container.append(el('div', 'shint bad', 'This computer has no secure storage for keys. Keys you enter are kept only until you close TGTHR.'));
     for (const p of cloudInfo.providers) container.append(providerCard(p, draw));
   };
   draw();
@@ -764,7 +764,7 @@ function showWizard(step = 'check') {
   const actions = el('div', 'wactions');
   const button = (label, cls, fn) => { const b = el('button', cls, label); b.onclick = fn; actions.append(b); return b; };
   const inSetupWindow = !!window.SETUP_WINDOW;
-  const finishLabel = inSetupWindow ? 'Open Spark' : 'Finish';
+  const finishLabel = inSetupWindow ? 'Open TGTHR' : 'Finish';
   const finish = async () => {
     cloudInfo = await api.settingsSet({ setupDone: true });
     if (inSetupWindow && linking) rememberAgentMode(`agent:${linking}`); // they are finishing in the browser
@@ -776,7 +776,7 @@ function showWizard(step = 'check') {
 
   if (step === 'finishing') {
     h('Finishing installation');
-    p('Spark is adding its AI agents. This happens once and can take a few minutes.', 'muted');
+    p('TGTHR is adding its AI agents. This happens once and can take a few minutes.', 'muted');
     const list = el('div', 'wprogress');
     box.append(list);
     const rows = new Map();
@@ -815,7 +815,7 @@ function showWizard(step = 'check') {
     // Two columns: what this is and what the computer has on the left, the choices on the right.
     box.classList.add('wsplit');
     const intro = el('div', 'wintro');
-    intro.append(el('div', 'wtitle', 'Set up Spark'));
+    intro.append(el('div', 'wtitle', 'Set up TGTHR'));
     intro.append(el('p', 'muted', 'Run models on this computer, or use an AI account you already have. You can change this any time in Settings.'));
     const anyLocal = cloudInfo.localSets.some((s) => s.fits);
     const found = el('div', 'wfound');
@@ -906,7 +906,7 @@ function showWizard(step = 'check') {
     intro.append(el('div', 'wtitle', 'Use an API key'));
     intro.append(el('p', 'muted', cloudInfo.secureStorage
       ? 'Billed per use by the provider. Keys stay in this computer\'s secure storage and are sent only to the provider you choose.'
-      : 'Billed per use by the provider. This computer has no secure storage, so keys are kept only until you close Spark.'));
+      : 'Billed per use by the provider. This computer has no secure storage, so keys are kept only until you close TGTHR.'));
     const side = el('div', 'wside');
     side.append(el('div', 'wsection', 'API key'));
     const list = el('div', 'plist');
@@ -926,7 +926,7 @@ function showWizard(step = 'check') {
     box.classList.add('wsplit');
     const intro = el('div', 'wintro');
     intro.append(el('div', 'wtitle', 'Connect your AI'));
-    intro.append(el('p', 'muted', 'Sign in with a plan you already pay for. Sign-in happens on each maker\'s own page; Spark never sees your login.'));
+    intro.append(el('p', 'muted', 'Sign in with a plan you already pay for. Sign-in happens on each maker\'s own page; TGTHR never sees your login.'));
     const side = el('div', 'wside');
     side.append(el('div', 'wsection', 'Sign in with your plan'));
     const accounts = el('div');

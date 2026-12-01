@@ -108,7 +108,7 @@ async function runChat(backend, messages, tools, onDelta, signal, localBody = {}
   try {
     r = await streamChat(null, { model: backend.model, messages: wire(messages), ...(tools ? { tools } : {}) }, onDelta, signal, {
       url: `${backend.baseUrl}/chat/completions`,
-      headers: { ...authHeaders(backend.apiKey), ...(backend.provider === 'openrouter' ? { 'X-Title': 'Spark' } : {}) },
+      headers: { ...authHeaders(backend.apiKey), ...(backend.provider === 'openrouter' ? { 'X-Title': 'TGTHR' } : {}) },
       providerName: backend.name,
     });
   } catch (err) {
@@ -187,7 +187,7 @@ const CODER_TOOLS = [
   }, ['path', 'content']),
 ];
 
-const RULES_FILES = ['SPARK.md', 'AGENTS.md', '.cursorrules'];
+const RULES_FILES = ['TGTHR.md', 'SPARK.md', 'AGENTS.md', '.cursorrules']; // SPARK.md: the app's earlier name
 const RULES_MAX_CHARS = 6000;
 const MENTION_FILE_CHARS = 6000;
 const MENTION_TOTAL_CHARS = 14000;
@@ -200,7 +200,7 @@ const orchSystem = (ws, rules = '', map = '') => `${ORCH_BASE(ws)}${ENV_BLOCK}${
 
 CODER_TOOLS.push(fn('run_command', 'Run a short shell command in the project root to check your work (tests, build, lint, type-check). The user may be asked to approve it. Do not start servers or anything that keeps running.', { command: str('The command to run') }, ['command']));
 
-const ORCH_BASE = () => `You are the classifier inside Spark, a local code editor. You work inside one project folder, the workspace root. Every path is relative to that folder: write "src/app.js" or "main.py", and never start a path with the project folder's own name.
+const ORCH_BASE = () => `You are the classifier inside TGTHR, a local code editor. You work inside one project folder, the workspace root. Every path is relative to that folder: write "src/app.js" or "main.py", and never start a path with the project folder's own name.
 
 Your job is to understand the request, gather only the context that matters, and direct a separate coder model.
 - For questions about the code, use list_dir, search and read_file, then answer directly and briefly.
@@ -217,7 +217,7 @@ Your job is to understand the request, gather only the context that matters, and
 - When you give the user a command to run, put it alone in its own fenced code block so they can copy it with one click. One command per block.
 - All paths are relative to the workspace root.`;
 
-const CODER_SYSTEM = `You are the coder inside Spark, a local code editor. You receive a brief and the relevant files.
+const CODER_SYSTEM = `You are the coder inside TGTHR, a local code editor. You receive a brief and the relevant files.
 
 - Make the requested change with edit_file (preferred for existing files) or write_file (new files or full rewrites).
 - Match the existing code style. Change only what the brief asks for.
@@ -251,7 +251,7 @@ const COMPACT_SYSTEM = 'Summarise this conversation between a user and a coding 
 
 // Coder-only mode: the coder model talks to the user and does the work itself.
 const DIRECT_BASE = [
-  'You are the coding assistant inside Spark, a local code editor. You talk with the user and do the work yourself with your tools.',
+  'You are the coding assistant inside TGTHR, a local code editor. You talk with the user and do the work yourself with your tools.',
   'You work inside one project folder, the workspace root. Every path is relative to it; never start a path with the project folder name.',
   '',
   '- Act, do not announce. If a change or a command is needed, call the tool now. Ask a question only when you truly cannot proceed.',
@@ -549,7 +549,7 @@ class Agent {
   }
 
   // One request carried out by an installed agent (Claude Code, Codex, Gemini CLI and so on).
-  // The agent does the work with its own tools; this keeps Spark's chat, undo and checkpoints in step.
+  // The agent does the work with its own tools; this keeps TGTHR's chat, undo and checkpoints in step.
   async sendExternal({ text, activeFile, selection, checkpointId }, external) {
     if (this.busy) return;
     this.busy = true;
@@ -1149,7 +1149,7 @@ function friendlyError(err) {
   // "terminated" / "other side closed" is what the HTTP client reports when a model server
   // dies or is closed in the middle of an answer.
   if (/terminated|other side closed|ECONNRESET|socket hang up/i.test(m) || /ECONNRESET|UND_ERR_SOCKET/.test(String(err?.cause?.code))) {
-    return 'A model stopped while it was answering. Spark restarts it automatically; send your message again once the model dots at the bottom are green.';
+    return 'A model stopped while it was answering. TGTHR restarts it automatically; send your message again once the model dots at the bottom are green.';
   }
   return m;
 }

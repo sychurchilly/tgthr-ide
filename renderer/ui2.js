@@ -129,14 +129,14 @@ function drawUpdates(u) {
   if (u.state === 'checking') {
     title.textContent = 'Checking for a new version…';
   } else if (u.state === 'available') {
-    title.textContent = `Spark ${u.latest} is available`;
+    title.textContent = `TGTHR ${u.latest} is available`;
     line.textContent = u.asset
-      ? `You have ${u.current}. The download is ${mb(u.asset.bytes)}. Spark closes, installs the new version and opens again; your chats and settings are kept.`
+      ? `You have ${u.current}. The download is ${mb(u.asset.bytes)}. TGTHR closes, installs the new version and opens again; your chats and settings are kept.`
       : `You have ${u.current}. This release has no installer for this kind of computer, so get it from the release page.`;
     if (u.asset) actions.append(btn('Download and install', 'primary', api.updateDownload));
   } else if (u.state === 'downloading') {
     const pct = u.asset && u.asset.bytes ? Math.min(100, ((u.received || 0) / u.asset.bytes) * 100) : 0;
-    title.textContent = `Downloading Spark ${u.latest}`;
+    title.textContent = `Downloading TGTHR ${u.latest}`;
     line.textContent = `${Math.floor(pct)}% of ${mb(u.asset.bytes)}`;
     const bar = el('div', 'wpbar');
     const fill = el('i');
@@ -145,22 +145,22 @@ function drawUpdates(u) {
     card.append(bar);
     actions.append(btn('Cancel', 'ghost', api.updateCancel));
   } else if (u.state === 'ready') {
-    title.textContent = `Spark ${u.latest} is ready to install`;
-    line.textContent = u.message || 'The download was checked against the published file. Spark will close, install, and open again.';
+    title.textContent = `TGTHR ${u.latest} is ready to install`;
+    line.textContent = u.message || 'The download was checked against the published file. TGTHR will close, install, and open again.';
     actions.append(btn('Install and restart', 'primary', api.updateInstall));
   } else if (u.state === 'installing') {
     title.textContent = 'Starting the installer…';
-    line.textContent = 'Spark is about to close.';
+    line.textContent = 'TGTHR is about to close.';
   } else if (u.state === 'error') {
     title.textContent = 'The update did not go through';
     line.textContent = u.message || 'Something went wrong.';
     actions.append(btn('Try again', 'primary', u.newer && u.asset ? api.updateDownload : api.updateCheck));
   } else if (u.state === 'current') {
-    title.textContent = 'Spark is up to date';
+    title.textContent = 'TGTHR is up to date';
     line.textContent = `You have ${u.current}, the newest version.${u.checkedAt ? ` Checked ${new Date(u.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.` : ''}`;
   } else {
-    title.textContent = `Spark ${u.current || ''}`.trim();
-    line.textContent = cfg().checkUpdates === false ? 'Automatic checks are off. Use Check now to look for a new version.' : 'Spark looks for new versions when it starts and a few times a day.';
+    title.textContent = `TGTHR ${u.current || ''}`.trim();
+    line.textContent = cfg().checkUpdates === false ? 'Automatic checks are off. Use Check now to look for a new version.' : 'TGTHR looks for new versions when it starts and a few times a day.';
   }
   if (u.state !== 'checking' && u.state !== 'downloading' && u.state !== 'installing') actions.append(btn('Check now', 'ghost', api.updateCheck));
   if (u.url && (u.state === 'available' || u.state === 'error' || u.state === 'ready')) {
@@ -170,21 +170,21 @@ function drawUpdates(u) {
   }
   card.append(actions);
   updateBox.append(card);
-  updateBox.append(el('div', 'shint sintro', 'Updates come from the project\'s releases on GitHub. Nothing about you or your code is sent: Spark only asks GitHub for the latest version number and downloads the installer.'));
+  updateBox.append(el('div', 'shint sintro', 'Updates come from the project\'s releases on GitHub. Nothing about you or your code is sent: TGTHR only asks GitHub for the latest version number and downloads the installer.'));
 }
 
 function renderUpdates(body) {
   updateBox = el('div', 'ubox');
   body.append(updateBox);
   if (appInfo && appInfo.store) {
-    updateBox.append(el('div', 'shint sintro', `This copy of Spark (${appInfo.version}) was installed from the Microsoft Store, which keeps it up to date. There is nothing to do here.`));
+    updateBox.append(el('div', 'shint sintro', `This copy of TGTHR (${appInfo.version}) was installed from the Microsoft Store, which keeps it up to date. There is nothing to do here.`));
     return;
   }
   const auto = el('input');
   auto.type = 'checkbox';
   auto.checked = cfg().checkUpdates !== false;
   auto.onchange = async () => { try { appInfo = await api.settingsSet({ checkUpdates: auto.checked }); } catch (e) { notice(cleanError(e), 'error'); } auto.checked = cfg().checkUpdates !== false; };
-  body.append(field('Check for updates automatically', 'When on, Spark asks GitHub for the latest version number when it starts and a few times a day. Nothing else is sent.', auto));
+  body.append(field('Check for updates automatically', 'When on, TGTHR asks GitHub for the latest version number when it starts and a few times a day. Nothing else is sent.', auto));
   if (cfg().checkUpdates === false) { if (!updateWatched) { updateWatched = true; api.onUpdateStatus(drawUpdates); } api.updateGet().then(drawUpdates).catch(() => {}); return; }
   if (!updateWatched) { updateWatched = true; api.onUpdateStatus(drawUpdates); }
   api.updateGet().then((u) => { drawUpdates(u); if (u.state === 'idle') api.updateCheck().then(drawUpdates).catch(() => {}); }).catch(() => {});
@@ -197,7 +197,7 @@ const SETTINGS_PAGES = [
   ['local', 'Local models', 'Models that run on this computer'],
   ['accounts', 'Accounts', 'Sign in to the coding agents you use'],
   ['cloud', 'Cloud providers', 'API keys'],
-  ['updates', 'Updates', 'Get the newest version of Spark'],
+  ['updates', 'Updates', 'Get the newest version of TGTHR'],
   ['advanced', 'Advanced', 'Temperature, logs and setup'],
 ];
 let settingsPage = 'general';
@@ -216,7 +216,7 @@ async function openSettings(page) {
     b.onclick = () => openSettings(id);
     nav.append(b);
   }
-  nav.append(el('span', 'spacer'), el('div', 'snav-version', appInfo ? `Spark ${appInfo.version}` : ''));
+  nav.append(el('span', 'spacer'), el('div', 'snav-version', appInfo ? `TGTHR ${appInfo.version}` : ''));
 
   const pane = el('div', 'spane');
   const current = SETTINGS_PAGES.find((p) => p[0] === settingsPage);
@@ -252,7 +252,7 @@ async function openSettings(page) {
       const go = el('button', 'ghost', isDefault ? 'In use' : 'Use it');
       go.disabled = isDefault;
       go.onclick = () => { closeSettings(); openFolder(appInfo.defaultFolder); };
-      body.append(field('Spark\'s own folder', `${appInfo.defaultFolder}. Spark works here until you open a folder of your own.`, go));
+      body.append(field('TGTHR\'s own folder', `${appInfo.defaultFolder}. TGTHR works here until you open a folder of your own.`, go));
     }
   } else if (settingsPage === 'assistant') {
     section('For this project');
@@ -272,7 +272,7 @@ async function openSettings(page) {
       cmd.value = chk.command || '';
       cmd.placeholder = chk.detected || 'for example: npm test';
       cmd.onchange = async () => { chk = await api.checkSet({ command: cmd.value }); cmd.value = chk.command || ''; };
-      body.append(field('Command', chk.detected ? `Found in this project: ${chk.detected}` : 'Spark did not find a test command in this project. Type one to use.', cmd));
+      body.append(field('Command', chk.detected ? `Found in this project: ${chk.detected}` : 'TGTHR did not find a test command in this project. Type one to use.', cmd));
     }
   } else if (settingsPage === 'local') {
     renderLocalSettings(body);

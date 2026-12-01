@@ -800,7 +800,7 @@ body.setup-window .plist .pcard:first-child { padding-top: 2px; }
 #model-chip.warn { color: var(--red); }
 .composer-row.options { flex-wrap: wrap; row-gap: 6px; }
 
-/* ---------- Spark's own dialogs ---------- */
+/* ---------- TGTHR's own dialogs ---------- */
 .dlg-back { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, 0.55); -webkit-app-region: no-drag; }
 .dlg { width: min(420px, 100%); padding: 22px 24px 18px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); user-select: text; }
 .dlg-title { font-size: 16px; font-weight: 600; letter-spacing: -0.2px; }
@@ -926,7 +926,7 @@ body.setup-window .acct { padding: 13px 0; }
 body.setup-window .acct:first-child { padding-top: 8px; }
 body.setup-window .acct-name { font-size: 15px; }
 
-/* ---------- sign-in dialog: the agent's own sign-in, shown inside Spark ---------- */
+/* ---------- sign-in dialog: the agent's own sign-in, shown inside TGTHR ---------- */
 .dlg.signin { width: min(780px, 100%); }
 .signin-term { height: 320px; margin-top: 14px; padding: 10px 6px 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); overflow: hidden; }
 .signin-term .xterm-viewport { background: transparent !important; }

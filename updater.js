@@ -94,11 +94,11 @@ async function download(asset, dir, onProgress, signal) {
 }
 
 // Starts the downloaded installer. Returns what happens next, so the app can act on it:
-//   'quit'   - the installer is running and will reopen Spark; the app should close now
+//   'quit'   - the installer is running and will reopen TGTHR; the app should close now
 //   'manual' - the file has been opened for the user to finish by hand
 async function install(file, { shell, appImagePath } = {}) {
   if (process.platform === 'win32') {
-    // Silent install over the current copy, then start Spark again.
+    // Silent install over the current copy, then start TGTHR again.
     // Wait to see that the installer really started before telling the app to close: if Windows or
     // an antivirus program blocks it, the app must stay open and say so.
     await new Promise((resolve, reject) => {
@@ -117,10 +117,10 @@ async function install(file, { shell, appImagePath } = {}) {
     return { next: 'relaunch' };
   }
   // macOS (and Linux when not run from an AppImage): open the file for the user to finish.
-  if (process.platform === 'linux') { shell.showItemInFolder(file); return { next: 'manual', message: 'The new version has been downloaded. It is shown in your file manager: replace your current Spark file with it.' }; }
+  if (process.platform === 'linux') { shell.showItemInFolder(file); return { next: 'manual', message: 'The new version has been downloaded. It is shown in your file manager: replace your current TGTHR file with it.' }; }
   const err = await shell.openPath(file);
   if (err) throw new Error(err);
-  return { next: 'manual', message: 'The new version has been opened. Close Spark, then drag the new Spark into Applications to replace the old one.' };
+  return { next: 'manual', message: 'The new version has been opened. Close TGTHR, then drag the new TGTHR into Applications to replace the old one.' };
 }
 
 module.exports = { isNewer, assetFor, check, download, install };
