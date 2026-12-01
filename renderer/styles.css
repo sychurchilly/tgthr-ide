@@ -994,3 +994,78 @@ body.home-projects #tree .tree-empty { display: none; }
 .dlg-input:focus { border-color: var(--accent); }
 body.home-projects #project-head .ph-row { display: none; }
 body.home-projects #tree { display: none; } /* the projects list stands in for the file tree */
+
+/* ---------- familiar layout: icon rail, source control, path, problems, status bar ---------- */
+#rail { flex: none; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid var(--border); background: var(--bg); }
+#rail button { position: relative; width: 44px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 0; background: none; color: var(--faint); cursor: pointer; }
+#rail button:hover { color: var(--text); }
+#rail button.on { color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+#rail .ic { width: 18px; height: 18px; stroke-width: 1.6; }
+#rail .spacer { flex: 1; }
+#rail-scm-count { position: absolute; right: 6px; top: 4px; font-size: 9.5px; font-weight: 600; color: var(--accent); }
+body.no-sidebar #rail-files.on { color: var(--faint); box-shadow: none; }
+body.view-scm #project-head, body.view-scm #tree, body.view-scm #home-projects { display: none; }
+#scm { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 8px 12px; }
+.scm-note { padding: 6px 8px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.scm-branch { display: flex; align-items: center; gap: 7px; padding: 2px 8px 10px; color: var(--muted); font-size: 12.5px; }
+.scm-branch .fi { width: 13px; height: 13px; }
+.scm-sync { color: var(--faint); }
+.scm-msg { display: block; width: 100%; resize: vertical; min-height: 54px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; outline: none; }
+.scm-msg:focus { border-color: var(--accent); }
+.scm-commit { width: 100%; margin: 8px 0 12px; padding: 6px 10px; font-size: 12.5px; }
+.scm-count { padding: 4px 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; text-transform: uppercase; color: var(--faint); }
+.scm-row { display: flex; align-items: center; gap: 7px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.scm-row:hover { background: var(--hover); color: var(--text); }
+.scm-row .ficon { flex: none; }
+.scm-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scm-dir { flex: 1; min-width: 0; color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scm-state { flex: none; width: 12px; text-align: center; font: 600 11px var(--mono); }
+.scm-row.s-m .scm-name, .scm-row.s-m .scm-state { color: var(--amber); }
+.scm-row.s-a .scm-name, .scm-row.s-a .scm-state { color: var(--green); }
+.scm-row.s-d .scm-name { color: var(--faint); text-decoration: line-through; }
+.scm-row.s-d .scm-state { color: var(--red); }
+.row.dir .gbadge { color: var(--faint); }
+
+.tab .ficon { flex: none; display: grid; place-items: center; margin-right: 7px; color: var(--faint); }
+.tab .ficon .fi { width: 13px; height: 13px; }
+.tab.active .ficon { color: var(--accent); }
+.tab.active { border-bottom-color: transparent; box-shadow: inset 0 2px 0 var(--accent); }
+#crumbs { flex: none; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 16px; overflow: hidden; white-space: nowrap; font-size: 12px; color: var(--faint); border-bottom: 1px solid var(--border); }
+.crumb { padding: 0; border: 0; background: none; color: var(--faint); font: inherit; }
+button.crumb { cursor: pointer; }
+button.crumb:hover { color: var(--text); }
+.crumb.here { color: var(--muted); }
+.crumb-sep { color: var(--faint); opacity: 0.7; }
+
+.term-tabs button.on { background: none; box-shadow: inset 0 -2px 0 var(--accent); border-radius: 0; }
+.term-tabs button { font-weight: 500; }
+#problems { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px; }
+.prob-none { padding: 8px; color: var(--muted); font-size: 12.5px; }
+.prob { display: flex; align-items: baseline; gap: 9px; width: 100%; padding: 4px 8px; border: 0; border-radius: 5px; background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.prob:hover { background: var(--hover); }
+.prob-mark { flex: none; color: var(--amber); }
+.prob.err .prob-mark { color: var(--red); }
+.prob-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prob-where { flex: none; color: var(--faint); font: 11.5px var(--mono); }
+
+#status-file { display: none; }
+#status-branch, #status-problems { display: flex; align-items: center; gap: 5px; }
+#status-branch[hidden] { display: none; }
+#status-branch .ic { width: 12px; height: 12px; }
+#status-problems span:nth-child(3) { margin-left: 5px; }
+#status-problems.has { color: var(--text); }
+
+.msg.edits { margin-top: 12px; padding: 8px 0 6px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.edits-head { display: flex; align-items: center; gap: 8px; padding-bottom: 4px; font-size: 13px; }
+.edits-head .spacer { flex: 1; }
+.edits-title { font-weight: 600; }
+.edits-head button { padding: 2px 6px; font-size: 12.5px; color: var(--muted); }
+.edits-head button.link { color: var(--accent); }
+.edits-head button:disabled { color: var(--faint); cursor: default; }
+.msg.edits .plus { color: var(--green); font: 12px var(--mono); }
+.msg.edits .minus { color: var(--red); font: 12px var(--mono); }
+.edits-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 0; border: 0; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
+.edits-row:hover .edits-path { color: var(--text); }
+.edits-path { flex: 1; min-width: 0; font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.edits-more { padding: 2px 0; font-size: 12px; color: var(--faint); }
+.msg.edits.stale { opacity: 0.6; }

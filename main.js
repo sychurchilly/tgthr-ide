@@ -865,6 +865,7 @@ function registerIpc() {
   ipcMain.handle('inline:cancel', () => { inlineAbort?.abort(); });
 
   ipcMain.handle('changes:list', () => (agent ? agent.listChanges() : []));
+  ipcMain.handle('changes:stats', () => (agent ? agent.changeStats() : []));
   ipcMain.handle('changes:get', (_e, rel) => agent?.getChange(rel) || null);
   ipcMain.handle('changes:setOriginal', (_e, rel, text) => { const ok = agent ? agent.setOriginal(String(rel), String(text)) : false; saveSoon(); return ok; });
 
@@ -1004,6 +1005,11 @@ function registerIpc() {
     return publicState();
   });
   ipcMain.handle('git:status', () => (ws ? gitStatus(ws.root) : {}));
+  const git = require('./git.js');
+  const noRepo = { repo: false, branch: '', ahead: 0, behind: 0, files: [] };
+  ipcMain.handle('git:info', () => (ws && path.resolve(ws.root) !== path.resolve(defaultProjectDir()) ? git.info(ws.root) : noRepo));
+  ipcMain.handle('git:original', (_e, rel) => { if (!ws) return null; return git.original(ws.root, ws.rel(ws.abs(String(rel)))); });
+  ipcMain.handle('git:commit', (_e, message) => (ws ? git.commit(ws.root, message) : { ok: false, message: 'No project is open.' }));
   ipcMain.handle('servers:download', () => { servers.downloadMissing(); });
   ipcMain.handle('servers:cancel', () => { servers.cancelDownload(); });
   ipcMain.handle('servers:retry', () => { servers.retry(); });

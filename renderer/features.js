@@ -799,11 +799,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function switchTermTab(tab) {
   const agent = tab === 'agent';
-  $('terminal').hidden = agent;
+  const problems = tab === 'problems';
+  $('terminal').hidden = agent || problems;
   $('terminal-agent').hidden = !agent;
-  $('term-tab-shell').classList.toggle('on', !agent);
+  $('problems').hidden = !problems;
+  $('term-tab-shell').classList.toggle('on', !agent && !problems);
   $('term-tab-agent').classList.toggle('on', agent);
-  $('term-restart').hidden = agent;
+  $('term-tab-problems').classList.toggle('on', problems);
+  $('term-restart').hidden = agent || problems;
+  if (problems) return;
   if (agent) { try { atermFit?.fit(); } catch { /* not laid out yet */ } } else fitTerminal();
 }
 

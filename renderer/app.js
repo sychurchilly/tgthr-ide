@@ -261,6 +261,7 @@ function renderTabs() {
   }
   if (typeof updateSaveUi === 'function') updateSaveUi();
   if (typeof decorateTabs === 'function') decorateTabs();
+  if (typeof familiarTabs === 'function') familiarTabs();
 }
 
 function markTree() {
@@ -929,7 +930,7 @@ function handleEvent(e) {
     case 'notice': notice(e.text); break;
     case 'error': finishRun(); notice(e.message, 'error'); break;
     case 'stopped': finishRun(); notice('Stopped.'); break;
-    case 'done': finishRun(); finishedLine(e.ms); break;
+    case 'done': finishRun(); (typeof editSummary === 'function' ? editSummary() : Promise.resolve()).catch(() => {}).then(() => finishedLine(e.ms)); break;
     default: break;
   }
 }
@@ -1007,7 +1008,7 @@ function setChanges(files) {
     row.onclick = () => openReview(f.path);
     list.append(row);
   }
-  if (review && !files.some((f) => f.path === review.path)) closeReview(true);
+  if (review && !review.git && !files.some((f) => f.path === review.path)) closeReview(true);
 }
 
 async function openReview(path) {
@@ -1023,6 +1024,8 @@ async function openReview(path) {
   review = { path, original, modified };
   review.isNew = c.original === null;
   $('review-title').textContent = `${c.original === null ? 'New file' : 'Changes'} · ${path}`;
+  $('review-reject').hidden = false;
+  $('review-accept').hidden = false;
   showCenter('diff');
   renderTabs();
   setChanges(pendingChanges);
@@ -1039,6 +1042,8 @@ function drawHunks() {
   clearHunks();
   if (!review) return;
   const changes = diffEditor.getLineChanges() || [];
+  // Comparing with the last commit is for reading only: no Keep / Undo beside each change.
+  if (review.git) { $('review-title').textContent = `${changes.length} change${changes.length === 1 ? '' : 's'} since the last commit · ${review.path}`; return; }
   const ed = diffEditor.getModifiedEditor();
   const model = ed.getModel();
   if (!model) return;
@@ -1243,6 +1248,7 @@ async function start() {
   initFeatures();
   await initUi2();
   await initCloud();
+  if (typeof initFamiliar === 'function') initFamiliar();
 
   const input = $('input');
   input.addEventListener('input', autoGrow);

@@ -16,7 +16,15 @@
   </header>
 
   <div id="main">
+    <nav id="rail" aria-label="Views">
+      <button id="rail-files" class="on" title="Files (Ctrl+B)" aria-label="Files"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-3a2 2 0 0 1-2-2V2"/><path d="M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2Z"/><path d="M3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8"/></svg></button>
+      <button id="rail-search" title="Search the project (Ctrl+Shift+F)" aria-label="Search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.34-4.34"/><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16"/></svg></button>
+      <button id="rail-scm" title="Source control: what has changed since the last commit" aria-label="Source control"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12"/><path d="M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M18 9a9 9 0 0 1-9 9"/></svg><span id="rail-scm-count"></span></button>
+      <span class="spacer"></span>
+      <button id="rail-settings" title="Settings (Ctrl+,)" aria-label="Settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/></svg></button>
+    </nav>
     <aside id="sidebar">
+      <div id="scm" hidden></div>
       <div id="home-projects" hidden></div>
       <div id="project-head">
         <div class="ph-row">
@@ -33,6 +41,7 @@
 
     <section id="center">
       <div id="tabs"></div>
+      <div id="crumbs" hidden></div>
       <div id="review-bar" hidden>
         <span id="review-title"></span>
         <span class="spacer"></span>
@@ -91,8 +100,9 @@
       <div id="terminal-panel" hidden>
         <div class="pane-head">
           <span class="term-tabs">
+            <button id="term-tab-problems" class="ghost" title="Errors and warnings in the files you have open">Problems</button>
+            <button id="term-tab-agent" class="ghost" title="Commands the assistant runs, typed out as they happen">Output</button>
             <button id="term-tab-shell" class="ghost on" title="Your own terminal">Terminal</button>
-            <button id="term-tab-agent" class="ghost" title="Commands the assistant runs, shown as they happen">Assistant commands</button>
           </span>
           <span>
             <button id="term-restart" class="ghost" title="Start a fresh shell in the project folder">Restart</button>
@@ -101,6 +111,7 @@
         </div>
         <div id="terminal"></div>
         <div id="terminal-agent" hidden></div>
+        <div id="problems" hidden></div>
       </div>
     </section>
     <div class="resizer" data-side="right"></div>
@@ -189,6 +200,8 @@
   <div id="models-pop" hidden></div>
 
   <footer id="statusbar">
+    <button id="status-branch" class="status-btn" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12"/><path d="M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/><path d="M18 9a9 9 0 0 1-9 9"/></svg><span id="status-branch-name"></span></button>
+    <button id="status-problems" class="status-btn" title="Errors and warnings in the files you have open. Click to list them."><span>⊗</span><span id="status-errors">0</span><span>⚠</span><span id="status-warns">0</span></button>
     <span class="model"><i id="dot-orchestrator" class="dot"></i>Classifier</span>
     <span class="model"><i id="dot-coder" class="dot"></i>Coder</span>
     <button id="ac-toggle" class="model status-btn"><i id="dot-autocomplete" class="dot"></i><span id="ac-label">Autocomplete</span></button>
@@ -202,6 +215,9 @@
     <button id="save-btn" class="status-btn" title="Save this file (Ctrl+S)" hidden>Save</button>
     <span id="status-file"></span>
     <span id="status-pos"></span>
+    <span id="status-indent" hidden></span>
+    <span id="status-enc" hidden>UTF-8</span>
+    <span id="status-lang" hidden></span>
   </footer>
 
   <!-- The terminal scripts must load before the editor's module loader so they register as globals. -->
@@ -216,5 +232,6 @@
   <script src="features.js"></script>
   <script src="ui2.js"></script>
   <script src="cloud.js"></script>
+  <script src="familiar.js"></script>
 </body>
 </html>

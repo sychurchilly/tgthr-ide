@@ -464,6 +464,17 @@ class Agent {
   listChanges() {
     return [...this.pending.entries()].map(([path, c]) => ({ path, isNew: c.original === null }));
   }
+  // How many lines each pending change added and removed (for the summary shown in the chat).
+  async changeStats() {
+    const out = [];
+    for (const [rel, c] of this.pending.entries()) {
+      let now = '';
+      try { now = await this.ws.readText(rel); } catch { /* removed by hand */ }
+      const [added, removed] = lineDelta(c.original || '', now);
+      out.push({ path: rel, isNew: c.original === null, added, removed });
+    }
+    return out;
+  }
   async getChange(rel) {
     const c = this.pending.get(rel);
     if (!c) return null;
@@ -1203,3 +1214,18 @@ function configure({ contextTokens, orchestratorUrl }) {
 }
 
 module.exports = { Agent, health, complete, inlineEdit, friendlyError, configure, runChat, ENDPOINTS, RULES_FILES };
+
+function lineDelta(before, after) {
+  const count = new Map();
+  // A final line break ends the last line; it is not an extra empty one.
+  const lines = (t) => (t ? t.replace(/\r?\n$/, '').split('\n') : []);
+  const a = lines(before);
+  const b = lines(after);
+  for (const l of a) count.set(l, (count.get(l) || 0) + 1);
+  let added = 0;
+  for (const l of b) { const n = count.get(l) || 0; if (n > 0) count.set(l, n - 1); else added++; }
+  let removed = 0;
+  for (const n of count.values()) removed += n;
+  return [added, removed];
+}
+module.exports.lineDelta = lineDelta;

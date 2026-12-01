@@ -173,6 +173,48 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     check('rename then Undo: the renamed file is restored, no stray copy', fs.readFileSync(path.join(dir, 'b.txt'), 'utf8') === 'one\n' && !fs.existsSync(path.join(dir, 'a.txt')));
   }
 
+  // 15. Source control and the edit summary.
+  {
+    const { lineDelta } = require(path.join(root, 'agent.js'));
+    check('line counts: an added and a rewritten line', JSON.stringify(lineDelta('a\nb\nc\n', 'a\nB\nc\nd\n')) === '[2,1]', JSON.stringify(lineDelta('a\nb\nc\n', 'a\nB\nc\nd\n')));
+    const dir = tmp('stats');
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\n');
+    const { agent } = newAgent(dir);
+    agent.startCheckpoint(1);
+    await agent.writeChange('a.txt', 'one\ntwo\nthree\n');
+    await agent.writeChange('new.txt', 'hello\n');
+    const st = await agent.changeStats();
+    const a = st.find((s) => s.path === 'a.txt');
+    const n = st.find((s) => s.path === 'new.txt');
+    check('edit summary: counts lines added per file', !!a && a.added === 1 && a.removed === 0 && !!n && n.isNew && n.added === 1, JSON.stringify(st));
+
+    const git = require(path.join(root, 'git.js'));
+    const h = git.parseHead('## main...origin/main [ahead 2, behind 1]');
+    check('git: reads branch, ahead and behind', h.branch === 'main' && h.ahead === 2 && h.behind === 1 && git.parseHead('## No commits yet on dev').branch === 'dev');
+    const none = await git.info(tmp('norepo'));
+    check('git: a folder that is not a repository is reported as such', none.repo === false && none.files.length === 0);
+    const { execFileSync } = require('child_process');
+    let hasGit = true;
+    try { execFileSync('git', ['--version'], { stdio: 'ignore', windowsHide: true }); } catch { hasGit = false; }
+    if (hasGit) {
+      const repo = tmp('repo');
+      const g = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'ignore', windowsHide: true });
+      g('init', '-q', '-b', 'main'); g('config', 'user.name', 'Test'); g('config', 'user.email', 'test@example.com'); g('config', 'core.autocrlf', 'false');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\n');
+      g('add', '-A'); g('commit', '-qm', 'first');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n');
+      fs.mkdirSync(path.join(repo, 'sub'));
+      fs.writeFileSync(path.join(repo, 'sub', 'b.txt'), 'new\n');
+      const i = await git.info(repo);
+      const states = i.files.map((f) => `${f.path}=${f.state}`).sort().join(',');
+      check('git: lists what changed since the last commit', i.repo && i.branch === 'main' && states === 'a.txt=M,sub/b.txt=A', states);
+      check('git: gives the file as it was at the last commit', (await git.original(repo, 'a.txt')) === 'one\n' && (await git.original(repo, 'sub/b.txt')) === null);
+      check('git: an empty message is refused', (await git.commit(repo, '  ')).ok === false);
+      const c = await git.commit(repo, 'second');
+      check('git: commit records everything', c.ok && (await git.info(repo)).files.length === 0, c.message);
+    }
+  }
+
   // 14. Every file the app loads is included in the installer.
   {
     const listed = require(path.join(root, 'package.json')).build.files;

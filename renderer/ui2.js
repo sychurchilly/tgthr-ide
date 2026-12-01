@@ -456,7 +456,7 @@ function markRow(row) {
   const touched = pendingChanges.some((c) => (isDir ? c.path.startsWith(`${p}/`) : c.path === p));
   row.classList.toggle('agent-changed', touched);
   let badge = row.querySelector('.gbadge');
-  const label = touched ? '●' : !isDir && g ? (g === 'A' ? 'U' : g) : '';
+  const label = touched ? '●' : g ? (isDir ? '•' : g === 'A' ? 'U' : g) : '';
   if (label) {
     if (!badge) { badge = el('span', 'gbadge'); row.append(badge); }
     badge.textContent = label;
@@ -476,6 +476,7 @@ function remarkTree() { for (const row of document.querySelectorAll('#tree .row'
 async function refreshGit() {
   try { gitMap = (await api.gitStatus()) || {}; } catch { gitMap = {}; }
   remarkTree();
+  if (typeof scmChanged === 'function') scmChanged();
 }
 
 // ---------- split editor (a second file beside the first) ----------
