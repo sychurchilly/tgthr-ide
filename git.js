@@ -21,9 +21,17 @@ function parseHead(line) {
 }
 
 // { repo, branch, ahead, behind, files: [{ path, state }] } where state is M (changed), A (new) or D (deleted).
+// The project's place inside its repository ("apps/site/"), or '' when the project is the repository.
+async function prefixOf(root) {
+  const r = await run(root, ['rev-parse', '--show-prefix']);
+  return r.ok ? r.out.trim() : '';
+}
+
 async function info(root) {
-  const r = await run(root, ['status', '--porcelain=v1', '-b', '-uall']);
+  // Only this project's files: git reports paths from the top of the repository, the editor from the project.
+  const r = await run(root, ['status', '--porcelain=v1', '-b', '-uall', '--', '.']);
   if (!r.ok) return { repo: false, branch: '', ahead: 0, behind: 0, files: [] };
+  const prefix = await prefixOf(root);
   const lines = r.out.split('\n').filter(Boolean);
   const head = parseHead(lines[0] && lines[0].startsWith('## ') ? lines.shift() : '');
   const files = [];
@@ -33,6 +41,7 @@ async function info(root) {
     let file = line.slice(3).trim();
     if (file.includes(' -> ')) file = file.split(' -> ')[1];
     file = file.replace(/^"|"$/g, '');
+    if (prefix) { if (!file.startsWith(prefix)) continue; file = file.slice(prefix.length); }
     files.push({ path: file, state: code.includes('?') || code.includes('A') ? 'A' : code.includes('D') ? 'D' : 'M' });
   }
   return { repo: true, ...head, files };
@@ -48,7 +57,7 @@ async function original(root, rel) {
 async function commit(root, message) {
   const text = String(message || '').trim();
   if (!text) return { ok: false, message: 'Write a short message saying what changed.' };
-  const add = await run(root, ['add', '-A'], 60000);
+  const add = await run(root, ['add', '-A', '--', '.'], 60000); // this project only, if it sits inside a bigger repository
   if (!add.ok) return { ok: false, message: add.err || 'git could not add the files.' };
   const c = await run(root, ['commit', '-m', text], 60000);
   if (!c.ok) {

@@ -474,9 +474,10 @@ function decorateRow(row, entry) {
 }
 function remarkTree() { for (const row of document.querySelectorAll('#tree .row')) markRow(row); }
 async function refreshGit() {
-  try { gitMap = (await api.gitStatus()) || {}; } catch { gitMap = {}; }
+  let info = null;
+  try { info = await api.gitInfo(); gitMap = Object.fromEntries((info.files || []).map((f) => [f.path, f.state])); } catch { gitMap = {}; }
   remarkTree();
-  if (typeof scmChanged === 'function') scmChanged();
+  if (typeof scmChanged === 'function') scmChanged(info);
 }
 
 // ---------- split editor (a second file beside the first) ----------

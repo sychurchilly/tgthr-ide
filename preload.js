@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('spark', {
   openFolderPath: call('folder:openPath'),
   gitStatus: call('git:status'),
   gitInfo: call('git:info'),
+  onFsChanged: (cb) => ipcRenderer.on('fs:changed', (_e, info) => cb(info || {})),
   gitOriginal: call('git:original'),
   gitCommit: call('git:commit'),
   changesStats: call('changes:stats'),

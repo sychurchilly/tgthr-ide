@@ -498,6 +498,34 @@ function setRoot(root) {
   agent.loadState(activeChat().agent);
   const recents = [ws.root, ...(loadState().recents || []).filter((p) => p !== ws.root)].slice(0, 8);
   saveState({ root: ws.root, recents });
+  watchProject();
+}
+
+// ----- noticing changes made outside Spark -----
+// A git pull, a formatter, another editor: the file list and open tabs follow along without the
+// window having to be clicked first. Linux is left out: watching a whole folder tree there means
+// one watcher per folder, which is too heavy for large projects (the list still refreshes when
+// Spark is brought to the front).
+let projectWatch = null;
+let watchTimer = null;
+let watchGitOnly = true;
+function watchProject() {
+  try { projectWatch?.close(); } catch { /* already closed */ }
+  projectWatch = null;
+  clearTimeout(watchTimer);
+  if (!ws || process.platform === 'linux') return;
+  try {
+    projectWatch = fs.watch(ws.root, { recursive: true }, (_kind, file) => {
+      const f = String(file || '').replace(/\\/g, '/');
+      if (/(^|\/)node_modules\//.test(f)) return;
+      const inGit = /(^|\/)\.git\//.test(f) || f === '.git';
+      if (inGit && !/(^|\/)\.git\/(HEAD|index|refs\/)/.test(f)) return; // git's own housekeeping
+      if (!inGit) watchGitOnly = false;
+      clearTimeout(watchTimer);
+      watchTimer = setTimeout(() => { const gitOnly = watchGitOnly; watchGitOnly = true; toWindow('fs:changed', { gitOnly }); }, 500);
+    });
+    projectWatch.on('error', () => { try { projectWatch.close(); } catch { /* gone */ } projectWatch = null; });
+  } catch { projectWatch = null; /* a drive that cannot be watched: refresh on focus still works */ }
 }
 
 // Where Spark works when no folder has been opened: DocumentsSpark Projects.
@@ -1004,8 +1032,8 @@ function registerIpc() {
     refreshProjects(); // keeps the list and its dates current
     return publicState();
   });
-  ipcMain.handle('git:status', () => (ws ? gitStatus(ws.root) : {}));
   const git = require('./git.js');
+  ipcMain.handle('git:status', async () => (ws ? Object.fromEntries((await git.info(ws.root)).files.map((f) => [f.path, f.state])) : {}));
   const noRepo = { repo: false, branch: '', ahead: 0, behind: 0, files: [] };
   ipcMain.handle('git:info', () => (ws && path.resolve(ws.root) !== path.resolve(defaultProjectDir()) ? git.info(ws.root) : noRepo));
   ipcMain.handle('git:original', (_e, rel) => { if (!ws) return null; return git.original(ws.root, ws.rel(ws.abs(String(rel)))); });

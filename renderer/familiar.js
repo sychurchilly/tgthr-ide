@@ -33,8 +33,8 @@ function initRail() {
 
 let git = { repo: false, branch: '', ahead: 0, behind: 0, files: [] };
 let gitBusy = false;
-async function scmChanged() {
-  try { git = (await api.gitInfo()) || git; } catch { git = { repo: false, branch: '', ahead: 0, behind: 0, files: [] }; }
+async function scmChanged(given) {
+  try { git = given || (await api.gitInfo()) || git; } catch { git = { repo: false, branch: '', ahead: 0, behind: 0, files: [] }; }
   const n = git.files.length;
   $('rail-scm-count').textContent = n ? String(n > 99 ? '99+' : n) : '';
   const b = $('status-branch');

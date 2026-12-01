@@ -303,8 +303,8 @@ class Agent {
     const seen = new Set();
     let out = '';
     let budget = MENTION_TOTAL_CHARS;
-    for (const m of String(text).matchAll(/(?:^|\s)@([^\s@]+)/g)) {
-      const raw = m[1].replace(/[),.;:!?]+$/, '');
+    for (const m of String(text).matchAll(/(?:^|\s)@(?:"([^"\n]+)"|([^\s@]+))/g)) {
+      const raw = m[1] !== undefined ? m[1] : m[2].replace(/[),.;:!?]+$/, '');
       let key;
       try { key = this.ws.rel(this.ws.abs(raw)); } catch { continue; }
       if (seen.has(key) || !(await this.ws.exists(key))) continue;
@@ -1112,11 +1112,14 @@ function runCommand(command, cwd, signal, emit = () => {}) {
     const kill = () => {
       if (!child || !child.pid) return;
       if (process.platform === 'win32') exec('taskkill /pid ' + child.pid + ' /T /F', { windowsHide: true }, () => {});
-      else child.kill();
+      else { try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill(); } } // the shell and everything it started
     };
     const timer = setTimeout(() => { timedOut = true; kill(); }, 120000);
     try {
-      child = spawn(command, { cwd, shell: true, windowsHide: true, env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' } });
+      const env = { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' };
+      child = process.platform === 'win32'
+        ? spawn(command, { cwd, shell: true, windowsHide: true, env })
+        : spawn(process.env.SHELL || '/bin/sh', ['-lc', command], { cwd, detached: true, env });
     } catch (err) {
       out = String(err.message || err);
       return finish(-1);

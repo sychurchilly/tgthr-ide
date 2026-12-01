@@ -199,7 +199,8 @@ class AcpAgent {
   start() {
     const c = resolveAgent(this.id);
     if (!c) throw new Error(`${this.spec.name} is not installed. Open Settings > Accounts and choose Install.`);
-    this.child = spawn(c.cmd, c.args, {
+    const q = (s) => (/^[\w@%+=:,./\\-]+$/.test(s) ? s : `"${String(s).replace(/"/g, '\\"')}"`);
+    this.child = spawn(c.shell ? [c.cmd, ...c.args].map(q).join(' ') : c.cmd, c.shell ? [] : c.args, {
       cwd: this.root,
       env: agentEnv(c.env || {}),
       shell: c.shell, // tools found on the computer are .cmd files on Windows; Spark's own copies are started directly

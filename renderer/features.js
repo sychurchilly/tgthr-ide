@@ -258,6 +258,8 @@ function showTreeMenu(ev, entry) {
 
 let men = null;
 
+// A name with spaces is quoted so it is still read as one file.
+const mentionText = (p) => (/\s/.test(p) ? `@"${p}"` : `@${p}`);
 function mentionToken() {
   const i = $('input');
   const upto = i.value.slice(0, i.selectionStart);
@@ -292,8 +294,9 @@ function pickMention() {
   const i = $('input');
   const p = men.items[men.sel];
   const end = i.selectionStart;
-  i.value = `${i.value.slice(0, men.start)}@${p} ${i.value.slice(end)}`;
-  const pos = men.start + p.length + 2;
+  const token = mentionText(p);
+  i.value = `${i.value.slice(0, men.start)}${token} ${i.value.slice(end)}`;
+  const pos = men.start + token.length + 1;
   i.setSelectionRange(pos, pos);
   hideMention();
   autoGrow();
@@ -302,7 +305,7 @@ function pickMention() {
 function insertMention(path) {
   const i = $('input');
   const sep = i.value && !/\s$/.test(i.value) ? ' ' : '';
-  i.value += `${sep}@${path} `;
+  i.value += `${sep}${mentionText(path)} `;
   autoGrow();
   i.focus();
 }

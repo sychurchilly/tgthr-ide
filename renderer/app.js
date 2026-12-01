@@ -1083,7 +1083,7 @@ async function applyHunk(ch, keep, count) {
   if (keep) {
     const at = ch.originalEndLineNumber ? ch.originalStartLineNumber - 1 : ch.originalStartLineNumber; // an insertion goes after that line
     O.splice(at, oldLines.length, ...newLines);
-    await api.changeSetOriginal(r.path, O.join(r.modified.getEOL()));
+    await api.changeSetOriginal(r.path, O.join(r.original.getValueLength() ? r.original.getEOL() : r.modified.getEOL()));
   } else {
     const at = ch.modifiedEndLineNumber ? ch.modifiedStartLineNumber - 1 : ch.modifiedStartLineNumber;
     M.splice(at, newLines.length, ...oldLines);
@@ -1215,6 +1215,22 @@ async function start() {
   $('send').onclick = sendMessage;
   window.addEventListener('keydown', () => { lastUserKey = Date.now(); }, true);
   window.addEventListener('focus', () => { refreshCleanTabs(); });
+  // Files changed outside Spark while it is open.
+  let fsBusy = false;
+  let fsAgain = null;
+  const onFsChanged = async (info) => {
+    if (fsBusy) { fsAgain = { gitOnly: !!(fsAgain ? fsAgain.gitOnly && info.gitOnly : info.gitOnly) }; return; }
+    fsBusy = true;
+    try {
+      if (info.gitOnly) { if (typeof refreshGit === 'function') await refreshGit(); }
+      else { if (typeof filesChanged === 'function') filesChanged(); await refreshTree(); await refreshCleanTabs(); }
+    } catch { /* the next change tries again */ }
+    fsBusy = false;
+    if (fsAgain) { const next = fsAgain; fsAgain = null; onFsChanged(next); }
+  };
+  api.onFsChanged(onFsChanged);
+  // Monaco cancels its own background work when a file or comparison is closed; that is not an error.
+  window.addEventListener('unhandledrejection', (e) => { if (e.reason && (e.reason.name === 'Canceled' || e.reason.message === 'Canceled')) e.preventDefault(); });
   // The window is about to close: save what auto-save would have saved, and ask about the rest.
   api.onClosing(async () => {
     try {

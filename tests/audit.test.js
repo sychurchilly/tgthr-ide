@@ -173,6 +173,16 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     check('rename then Undo: the renamed file is restored, no stray copy', fs.readFileSync(path.join(dir, 'b.txt'), 'utf8') === 'one\n' && !fs.existsSync(path.join(dir, 'a.txt')));
   }
 
+  // 16. A file with spaces in its name can be attached with @"...".
+  {
+    const dir = tmp('mention');
+    fs.writeFileSync(path.join(dir, 'my notes.txt'), 'spaced file\n');
+    fs.writeFileSync(path.join(dir, 'plain.txt'), 'plain file\n');
+    const { agent } = newAgent(dir);
+    const block = await agent.mentionBlock('look at @"my notes.txt" and @plain.txt, please');
+    check('attach: a name with spaces and a plain name are both attached', block.includes('spaced file') && block.includes('plain file'), block.slice(0, 80));
+  }
+
   // 15. Source control and the edit summary.
   {
     const { lineDelta } = require(path.join(root, 'agent.js'));
@@ -210,6 +220,11 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
       check('git: lists what changed since the last commit', i.repo && i.branch === 'main' && states === 'a.txt=M,sub/b.txt=A', states);
       check('git: gives the file as it was at the last commit', (await git.original(repo, 'a.txt')) === 'one\n' && (await git.original(repo, 'sub/b.txt')) === null);
       check('git: an empty message is refused', (await git.commit(repo, '  ')).ok === false);
+      // A project that is one folder inside a bigger repository sees its own files, by its own paths.
+      fs.mkdirSync(path.join(repo, 'apps', 'site'), { recursive: true });
+      fs.writeFileSync(path.join(repo, 'apps', 'site', 'page.txt'), 'x\n');
+      const inner = await git.info(path.join(repo, 'apps', 'site'));
+      check('git: a project inside a bigger repository lists only its own files', inner.files.length === 1 && inner.files[0].path === 'page.txt', JSON.stringify(inner.files));
       const c = await git.commit(repo, 'second');
       check('git: commit records everything', c.ok && (await git.info(repo)).files.length === 0, c.message);
     }
