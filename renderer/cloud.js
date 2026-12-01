@@ -149,8 +149,12 @@ function showAccounts() {
 }
 async function linkAgent(a) {
   if (linking) {
-    if (linking !== a.id) notice('Finish or cancel the sign-in that is already under way first.');
-    return false;
+    if (linking === a.id) return false;
+    // Choosing another plan while one is still waiting on its sign-in page (a tab that was closed,
+    // a wrong click) means "not that one": drop the first and carry on with this one.
+    cancelLinking();
+    for (let i = 0; i < 60 && linking; i++) await new Promise((r) => setTimeout(r, 100));
+    if (linking) { notice('The other sign-in is still closing. Try again in a moment.'); return false; }
   }
   linking = a.id;
   const set = (st) => { accountState[a.id] = st; showAccounts(); };
@@ -362,6 +366,7 @@ function planLabel(a) {
     const c = planChoice(a);
     return c.model ? [[c.model, c.level].filter(Boolean).join(' · '), ''] : ['Connected', 'ok'];
   }
+  if (linking === a.id && !st.installing) return ['Signing in… · Cancel', 'link']; // clicking the row cancels it
   if (st.signing || st.installing || (linking === a.id)) return ['Signing in…', ''];
   if (st.checking || (a.installed && st.signedIn === undefined)) return ['Checking…', ''];
   return ['Sign in', 'link'];
@@ -413,6 +418,9 @@ async function openModelMenu(ev) {
         // A connected plan opens to show its models; the menu stays open while choosing.
         b.append(el('span', 'mm-chev', '›'));
         b.onclick = () => { openPlan = openPlan === a.id ? '' : a.id; allModels = false; drawPlans(); if (!usingNow || usingNow.id !== a.id) useAgent(a).then(() => updateModelMenu()); };
+      } else if (linking === a.id && !st.installing) {
+        b.title = 'Stop waiting for this sign-in';
+        b.onclick = () => { cancelLinking(); };
       } else b.onclick = () => { closeModelMenu(); useAgent(a); };
       plans.append(b);
       if (!(o && o.model) || openPlan !== a.id) continue;
