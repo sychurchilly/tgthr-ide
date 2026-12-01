@@ -1102,7 +1102,7 @@ function activityEvent(e) {
   else if (e.type === 'tool_stream') { const p = [...live.values()].pop()?.path; setActivity(p ? `Coder is writing ${p}` : 'Coder is writing…'); }
   else if (e.type === 'tool' && e.phase === 'start') setActivity(`${ACT_VERB[e.name] || e.name} ${e.args.path ?? e.args.query ?? e.args.command ?? ''}`.trim());
   else if (e.type === 'cmd' && e.phase === 'start') setActivity(`Running ${e.command}`);
-  else if (e.type === 'approval') setActivity('Waiting for you to approve a command', true);
+  else if (e.type === 'approval') setActivity(!e.kind || e.kind === 'command' ? 'Waiting for you to approve a command' : 'Waiting for your answer', true);
   else if (e.type === 'phase') setActivity(e.text);
   else if (e.type === 'brief_review') setActivity('Waiting for you to review the prompt', true);
   else if (e.type === 'brief') setActivity('Coder is starting…');

@@ -27,7 +27,7 @@ const expanded = new Set();   // open folders in the tree
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const inline = (s) => s
   // A link to a file in the project ("[README.md](/path/to/README.md:12)") opens that file.
-  .replace(/\[([^\]\n]+)\]\(((?!https?:|mailto:)[^)\s]+)\)/g, (_m, text, target) => `<a class="flink" data-path="${target}">${text}</a>`)
+  .replace(/\[([^\]\n]+)\]\((?:&lt;((?!https?:|mailto:)[^\n]+?)&gt;|((?!https?:|mailto:|&lt;)[^)\s]+))\)/g, (_m, text, spaced, plain) => `<a class="flink" data-path="${spaced || plain}">${text}</a>`)
   .replace(/`([^`\n]+)`/g, '<code>$1</code>')
   .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
 function md(src) {
@@ -852,7 +852,12 @@ function handleEvent(e) {
     case 'brief': showBrief(e); break;
     case 'phase': break;
     case 'plan': break;
-    case 'file_written': if (!replaying) showAgentEdit(normPath(e.path), e.before, e.after); break;
+    case 'file_written':
+      if (replaying) break;
+      // One of a batch of files a command produced: it is in the list of changes, but no tab is opened for it.
+      if (e.quiet) { if (tabs.has(normPath(e.path))) refreshCleanTabs(); refreshTree(); break; }
+      showAgentEdit(normPath(e.path), e.before, e.after);
+      break;
     case 'tool': {
       if (!replaying && e.args.path !== undefined) {
         const p = normPath(e.args.path);
@@ -913,9 +918,10 @@ function handleEvent(e) {
       const card = el('div', 'approval');
       const actions = el('div', 'actions');
       const deny = el('button', 'ghost', 'Deny');
-      const run = el('button', 'primary', 'Run');
-      const always = el('button', 'ghost', 'Always run');
-      always.title = 'Run it now, and do not ask again for this exact command in this project';
+      const isCommand = !e.kind || e.kind === 'command';
+      const run = el('button', 'primary', isCommand ? 'Run' : 'Allow');
+      const always = el('button', 'ghost', isCommand ? 'Always run' : 'Always allow');
+      always.title = isCommand ? 'Run it now, and do not ask again for this exact command in this project' : 'Allow it now, and do not ask again for this exact request in this project';
       const settle = (ok, remember = false) => {
         api.approve(e.id, ok, remember);
         if (ok) card.remove();
@@ -925,7 +931,11 @@ function handleEvent(e) {
       run.onclick = () => settle(true);
       always.onclick = () => settle(true, true);
       actions.append(deny, always, run);
-      card.append(el('div', null, 'The assistant wants to run a command:'), el('div', 'cmd', e.command), actions);
+      const asks = isCommand ? 'The assistant wants to run a command:'
+        : e.kind === 'edit' ? 'The assistant wants to change a file:'
+          : e.kind === 'read' ? 'The assistant wants to read a file:'
+            : 'The assistant is asking to:';
+      card.append(el('div', null, asks), el('div', 'cmd', e.command), actions);
       append(card);
       scrollDown();
       break;

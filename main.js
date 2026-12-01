@@ -478,11 +478,11 @@ function logBrief(record) {
   } catch { /* logging must never break a chat */ }
 }
 
-function requestApproval(command) {
+function requestApproval(command, kind = 'command') {
   // Commands the user chose "Always run" for in this project go straight through.
   if (session && session.allow.includes(command)) return Promise.resolve(true);
   const id = ++approvalSeq;
-  sendAgentEvent({ type: 'approval', id, command });
+  sendAgentEvent({ type: 'approval', id, command, kind });
   return new Promise((resolve) => approvals.set(id, { resolve, command }));
 }
 function settleApprovals(value) {

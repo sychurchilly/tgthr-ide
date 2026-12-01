@@ -146,6 +146,21 @@ const BASE_MAX_FILE = 256 * 1024;
 const BASE_MAX_TOTAL = 24 * 1024 * 1024;
 
 // True for a path inside a folder the record does not look into.
+// Folders tools create for their own use (".chrome-test-profile", ".test-artifacts", ".pytest_cache"...).
+// The few hidden folders people do edit by hand are still followed.
+const hiddenWorkDir = (name) => name.startsWith('.') && !['.github', '.vscode', '.husky', '.storybook', '.devcontainer', '.config'].includes(name);
+async function looksLikeText(file) {
+  let h;
+  try {
+    h = await fsp.open(file, 'r');
+    const buf = Buffer.alloc(8192);
+    const { bytesRead } = await h.read(buf, 0, buf.length, 0);
+    const head = buf.subarray(0, bytesRead);
+    if (head.includes(0)) return false;
+    try { new TextDecoder('utf-8', { fatal: true }).decode(bytesRead === buf.length ? head.subarray(0, head.length - 3) : head); } catch { return false; }
+    return true;
+  } catch { return false; } finally { try { await h?.close(); } catch { /* closed */ } }
+}
 const inSkippedDir = (rel) => String(rel).split('/').slice(0, -1).some((part) => SKIP_DIRS.has(part));
 
 async function takeBaseline(root) {
@@ -318,6 +333,7 @@ class AcpAgent {
     const t = this.turn;
     const base = this.baseline;
     if (!t || !base) return;
+    this.generated = this.generated || new Set(); // folders a command filled with generated files: not the assistant's edits
     const now = new Map();
     let walkedAll = true;
     const walk = async (dir, rel) => {
@@ -327,22 +343,32 @@ class AcpAgent {
         if (now.size >= BASE_MAX_FILES * 2) { walkedAll = false; return; }
         const r = rel ? `${rel}/${it.name}` : it.name;
         const abs = path.join(dir, it.name);
-        if (it.isDirectory()) { if (!SKIP_DIRS.has(it.name)) await walk(abs, r); continue; }
+        if (it.isDirectory()) { if (!SKIP_DIRS.has(it.name) && !hiddenWorkDir(it.name) && !this.generated.has(r)) await walk(abs, r); continue; }
         if (!it.isFile()) { now.set(r, { mtime: 0, size: 0, special: true }); continue; }
         try { const st = await fsp.stat(abs); now.set(r, { mtime: st.mtimeMs, size: st.size }); } catch { now.set(r, { mtime: 0, size: 0, special: true }); }
       }
     };
     await walk(this.root, '');
+    // A folder that has just gained dozens of new files was filled by a tool (a browser profile, a
+    // build, a cache), not written by the assistant: it is left out, now and for the rest of the request.
+    const fresh = new Map();
+    for (const [rel] of now) { if (!base.has(rel) && rel.includes('/')) { const top = rel.split('/')[0]; fresh.set(top, (fresh.get(top) || 0) + 1); } }
+    for (const [top, n] of fresh) if (n > 40) this.generated.add(top);
+    let found = 0;
     for (const [rel, cur] of now) {
       const was = base.get(rel);
       if (cur.special || (was && was.special)) continue;
       if (was && was.mtime === cur.mtime && was.size === cur.size) continue;
+      if (this.generated.has(rel.split('/')[0]) && rel.includes('/')) continue;
+      // Only text can be shown, reviewed and put back; anything else a command produced is left alone.
+      if (!was && !(await looksLikeText(path.join(this.root, rel)))) { base.set(rel, { mtime: cur.mtime, size: cur.size, text: null }); continue; }
+      found++;
       if (was && was.text === null) { was.mtime = cur.mtime; was.size = cur.size; continue; } // too large or not text: cannot be restored, so not listed
       // A file the record has never seen is only "new" if the record covered the whole project.
       // In a large project it may simply be a file beyond the limit, and must be left alone.
       if (!was && (!base.complete || cur.size > BASE_MAX_FILE)) continue;
       await t.beforeChange(rel, was ? was.text : null);
-      t.changed(rel);
+      t.changed(rel, { quiet: found > 3 }); // one or two files are shown being written; a batch is only listed
       base.set(rel, { mtime: cur.mtime, size: cur.size, text: was ? was.text : null, noted: true });
     }
     // Deletions can only be told apart from "not reached" when both passes covered everything.
@@ -409,12 +435,20 @@ class AcpAgent {
     const tc = toolCall || {};
     // Take a copy of any file it is about to change, so the change can be undone.
     for (const loc of tc.locations || []) { const rel = this.inProject(loc.path); if (rel && /edit|delete|move/.test(tc.kind || 'edit')) await this.turn.beforeChange(rel, this.before(rel)); }
-    const what = this.tidyCommand(String(tc.title || (this.tools.get(tc.toolCallId) || {}).title || 'take an action')).slice(0, 400);
     let asked = this.tools.get(tc.toolCallId);
+    const kindOf = tc.kind || (asked && asked.kind) || 'other';
+    // What is being asked about: the command itself where there is one, not the tool's name ("Bash").
+    const rawIn = tc.rawInput && typeof tc.rawInput === 'object' ? tc.rawInput : {};
+    const said = (tc.content || []).map((c) => (c && c.type === 'content' && c.content && c.content.type === 'text' ? c.content.text : '')).join(' ').replace(/^Requesting approval to\s*/i, '').trim();
+    const titled = String(tc.title || (asked && asked.title) || '').trim();
+    const placeholder = !titled || /^(terminal|shell|bash|command|write|edit|read)$/i.test(titled);
+    const subject = (kindOf === 'execute' && (rawIn.command || (asked && asked.command))) || (!placeholder && titled) || rawIn.command || (asked && asked.command) || rawIn.file_path || rawIn.path || (asked && asked.paths && asked.paths[0]) || said || titled || 'take an action';
+    const what = this.tidyCommand(String(subject)).slice(0, 400);
+    const askKind = kindOf === 'execute' || rawIn.command || (asked && asked.command) ? 'command' : /^(edit|delete|move)$/.test(kindOf) || /^(write|edit)\b/i.test(titled) ? 'edit' : kindOf === 'read' ? 'read' : 'action';
     if (!asked && tc.toolCallId) { asked = { title: String(tc.title || ''), kind: tc.kind || 'other', started: false, done: false, paths: [] }; this.tools.set(tc.toolCallId, asked); }
     if (asked) { asked.asking = true; clearTimeout(asked.timer); }
     const turn = this.turn;
-    const ok = await turn.approve(what);
+    const ok = await turn.approve(what, askKind);
     if (asked) {
       asked.asking = false;
       if (ok) { asked.allowed = true; if (asked.started && asked.kind === 'execute') this.typeCommand(turn, tc.toolCallId, asked); }
@@ -454,7 +488,15 @@ class AcpAgent {
     if (u.kind) tool.kind = u.kind;
     for (const loc of u.locations || []) { const rel = this.inProject(loc.path); if (rel && !tool.paths.includes(rel)) tool.paths.push(rel); }
     // Some agents name the file only in the tool's input.
-    const raw = u.rawInput && typeof u.rawInput === 'object' ? u.rawInput : {};
+    let raw = u.rawInput && typeof u.rawInput === 'object' ? u.rawInput : {};
+    // And some send that input as text, a piece at a time, before it is complete: read it once it is whole.
+    if (!Object.keys(raw).length && u.status !== 'completed' && u.status !== 'failed') {
+      const text = (u.content || []).map((c) => (c && c.type === 'content' && c.content && c.content.type === 'text' ? c.content.text : '')).join('').trim();
+      if (text.startsWith('{') && text.endsWith('}')) { try { const parsed = JSON.parse(text); if (parsed && typeof parsed === 'object') raw = parsed; } catch { /* not complete yet */ } }
+    }
+    // An agent reading its own installed helpers (its skills, its settings) is not a step in the user's project.
+    const own = accountsDir();
+    if (own && [tool.title, u.title, raw.file_path, raw.path].some((v) => typeof v === 'string' && v.replace(/\\/g, '/').includes(own.replace(/\\/g, '/')))) tool.quiet = true;
     for (const k of ['file_path', 'path', 'abs_path', 'filePath', 'absolute_path', 'notebook_path']) { const rel = this.inProject(raw[k]); if (rel && !tool.paths.includes(rel)) tool.paths.push(rel); }
     if (tool.kind === 'execute' && typeof raw.command === 'string' && raw.command) tool.command = raw.command;
     // Some agents put the command in the title instead, once they know it ("Terminal" is only the placeholder).
@@ -492,8 +534,8 @@ class AcpAgent {
     // ("Terminal", "Read", "Bash") and send the command or the file a moment later, sometimes after
     // many small messages while its details are still being written.
     const ready = tool.quiet ? false
-      : running ? (!!tool.command || over || tool.seen > 80)
-        : fileTool ? (tool.paths.length > 0 || tool.inputKnown || over || tool.seen > 80)
+      : running ? (!!tool.command || over)
+        : fileTool ? (tool.paths.length > 0 || tool.inputKnown || over)
           : true;
     if (!tool.started && ready) {
       tool.started = true;

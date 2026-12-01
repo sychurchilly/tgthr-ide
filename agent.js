@@ -568,7 +568,7 @@ class Agent {
     const shown = new Map();
     let writes = Promise.resolve();
     const TYPE_LIMIT = 300000; // larger files are shown at once
-    const reportWrite = (rel) => {
+    const reportWrite = (rel, quiet = false) => {
       writes = writes.then(async () => {
         if (gen !== this.gen) return;
         let after = null;
@@ -580,7 +580,8 @@ class Agent {
         const before = shown.has(rel) ? shown.get(rel) : atStart;
         shown.set(rel, after === null ? '' : after);
         if (tracked && after !== null) tracked.last = after;
-        if (after === null || after.length > TYPE_LIMIT || before.length > TYPE_LIMIT) this.emit({ type: 'file_written', path: rel });
+        if (quiet) this.emit({ type: 'file_written', path: rel, quiet: true }); // one of a batch: listed, not opened
+        else if (after === null || after.length > TYPE_LIMIT || before.length > TYPE_LIMIT) this.emit({ type: 'file_written', path: rel });
         else if (before !== after) this.emit({ type: 'file_written', path: rel, before, after });
       }).catch(() => {});
     };
@@ -589,16 +590,17 @@ class Agent {
         signal,
         // Marked as coming from an installed agent: its file changes reach the editor as a separate, ordered event.
         emit: (e) => { if (gen !== this.gen) return; if (e.type === 'token' && e.kind === 'content') reply += e.text; this.emit(e.type === 'tool' ? { ...e, external: true } : e); },
-        approve: (what) => this.approve(what),
+        approve: (what, kind) => this.approve(what, kind),
         beforeChange: async (rel, known) => { try { await this.snapshot(rel, known); } catch { /* outside the project: not tracked */ } },
-        changed: (rel) => { touched.add(rel); if (gen === this.gen) { this.emit({ type: 'changes', files: this.listChanges() }); reportWrite(rel); } },
+        changed: (rel, how) => { touched.add(rel); if (gen === this.gen) { this.emit({ type: 'changes', files: this.listChanges() }); reportWrite(rel, how && how.quiet); } },
       });
       await writes;
       if (gen !== this.gen) return;
       this.emit({ type: 'message_end', agent: 'coder' });
       // Drop entries for files that ended up exactly as they started.
       for (const [p, c] of [...this.pending.entries()]) {
-        const now = (await this.ws.exists(p)) ? await this.ws.readText(p) : null;
+        let now;
+        try { now = (await this.ws.exists(p)) ? await this.ws.readText(p) : null; } catch { continue; } // not text: left listed as it is
         if (now === c.original) this.pending.delete(p);
       }
       this.emit({ type: 'changes', files: this.listChanges() });

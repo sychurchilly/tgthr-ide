@@ -136,6 +136,37 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     const kgrep = ev.find((e) => e.type === 'tool' && e.id === 'k3' && e.phase === 'start');
     check('Kimi: a search says what was searched for', !!kgrep && kgrep.name === 'search' && kgrep.args.query === 'darkMode', kgrep && JSON.stringify(kgrep));
   }
+  // 2f. What the snake-game runs showed.
+  {
+    const run = async (envName) => {
+      const dir = tmp('snake');
+      fs.writeFileSync(path.join(dir, 'notes.txt'), 'first line\n');
+      const events = [];
+      const ws = new Workspace(dir);
+      const agent = new Agent(ws, { emit: (e) => events.push(e), approve: async (what, kind) => { events.push({ type: 'asked', what, kind }); return true; }, reviewBrief: async () => ({ ok: true, text: '' }) });
+      acp.disposeAll();
+      process.env[envName] = '1';
+      await agent.sendExternal({ text: 'x', checkpointId: 1 }, acp.getAgent('kimi', dir, 't'));
+      delete process.env[envName];
+      acp.disposeAll();
+      return { events, agent, dir };
+    };
+    let r = await run('MOCK_KIMI_ASK');
+    const q = r.events.find((e) => e.type === 'asked' && /which node/.test(e.what));
+    check('Kimi: the question shows the command, not "Bash"', !!q && q.what === 'which node; which npm' && q.kind === 'command', JSON.stringify(r.events.filter((e) => e.type === 'asked')));
+    const w = r.events.find((e) => e.type === 'tool' && e.id === 'a2' && e.phase === 'start');
+    check('Kimi: a long file being written is named, however many pieces it arrives in', !!w && w.name === 'edit_file' && w.args.path === 'index.html', w && JSON.stringify(w).slice(0, 120));
+    check('Kimi: the command is typed after the answer, with its own output', r.events.filter((e) => e.type === 'cmd' && e.id === 'a1').map((e) => e.phase + ':' + (e.command || e.text || e.status)).join('|') === 'start:which node; which npm|data:/usr/bin/node|data:\n|end:finished', r.events.filter((e) => e.type === 'cmd' && e.id === 'a1').map((e) => e.phase + ':' + (e.command || e.text || e.status)).join('|'));
+
+    r = await run('MOCK_LEFTOVERS');
+    const outcome = r.events.filter((e) => ['done', 'error', 'stopped'].includes(e.type)).map((e) => e.type + (e.message ? ':' + e.message : '')).join(',');
+    check('a command\'s leftovers (a browser profile, files that are not text) do not stop the request', outcome === 'done', outcome);
+    const listed = r.agent.listChanges().map((c) => c.path).sort().join(',');
+    check('only the text file the command made is listed as a change', listed === 'made-by-command.txt,notes.txt', listed);
+    const opened = r.events.filter((e) => e.type === 'file_written' && !e.quiet).map((e) => e.path).sort().join(',');
+    check('generated and hidden folders are not opened in tabs', opened === 'made-by-command.txt,notes.txt', opened);
+  }
+
   // 2e. Test counts read the line that counts tests.
   {
     const src = fs.readFileSync(path.join(root, 'main.js'), 'utf8');

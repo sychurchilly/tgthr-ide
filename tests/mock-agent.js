@@ -80,6 +80,37 @@ async function handle(msg) {
       update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'k3', title: 'Grep', kind: 'read', status: 'in_progress', rawInput: { pattern: 'darkMode' } });
       update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'k3', status: 'completed' });
     }
+    if (process.env.MOCK_KIMI_ASK) {
+      // Kimi asks with only the tool's name; the command is in the details it has been sending as text.
+      const args = JSON.stringify({ command: 'which node; which npm', timeout: 60 });
+      update(s, { sessionUpdate: 'tool_call', toolCallId: 'a1', title: 'Bash', kind: 'execute', status: 'pending', content: [{ type: 'content', content: { type: 'text', text: '' } }] });
+      for (let i = 6; i < args.length; i += 6) update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'a1', status: 'in_progress', content: [{ type: 'content', content: { type: 'text', text: args.slice(0, i) } }] });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'a1', status: 'in_progress', content: [{ type: 'content', content: { type: 'text', text: args } }] });
+      await ask('session/request_permission', { sessionId: s, toolCall: { toolCallId: 'a1', title: 'Bash', content: [{ type: 'content', content: { type: 'text', text: 'Requesting approval to run command' } }] }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'a1', title: 'Check the tools', kind: 'execute', status: 'in_progress', rawInput: { command: 'which node; which npm', timeout: 60 } });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'a1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '/usr/bin/node' } }] });
+      // Writing a long file: its contents arrive in hundreds of small pieces before the file is named.
+      const big = JSON.stringify({ file_path: path.join(cwd, 'index.html'), content: 'x'.repeat(4000) });
+      update(s, { sessionUpdate: 'tool_call', toolCallId: 'a2', title: 'Write', kind: 'edit', status: 'pending', content: [{ type: 'content', content: { type: 'text', text: '' } }] });
+      for (let i = 20; i < big.length; i += 20) update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'a2', status: 'in_progress', content: [{ type: 'content', content: { type: 'text', text: big.slice(0, i) } }] });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'a2', title: 'Write', kind: 'edit', status: 'in_progress', rawInput: { file_path: path.join(cwd, 'index.html'), content: 'x' } });
+      require('fs').writeFileSync(path.join(cwd, 'index.html'), '<h1>snake</h1>\n');
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'a2', status: 'completed' });
+    }
+    if (process.env.MOCK_LEFTOVERS) {
+      // A browser test run by a command leaves a profile folder full of files, many of them not text.
+      const fsx = require('fs');
+      update(s, { sessionUpdate: 'tool_call', toolCallId: 'b1', title: 'run browser test', kind: 'execute', status: 'in_progress', rawInput: { command: 'run browser test' } });
+      const prof = path.join(cwd, '.chrome-test-profile', 'Default');
+      fsx.mkdirSync(prof, { recursive: true });
+      for (let i = 0; i < 60; i++) fsx.writeFileSync(path.join(prof, `cache_${i}.bin`), Buffer.from([0, 1, 2, 0xff, 0xfe, i]));
+      const gen = path.join(cwd, 'generated');
+      fsx.mkdirSync(gen);
+      for (let i = 0; i < 50; i++) fsx.writeFileSync(path.join(gen, `word_${i}.txt`), 'text\n');
+      fsx.writeFileSync(path.join(cwd, 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0xff]));
+      fsx.writeFileSync(path.join(cwd, 'made-by-command.txt'), 'hello\n');
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'b1', status: 'completed' });
+    }
     if (process.env.MOCK_COMMAND_LIVE) {
       // Codex's way: the title is the command, output comes in pieces while it runs, the exit code at the end.
       update(s, { sessionUpdate: 'tool_call', toolCallId: 't4', title: process.env.MOCK_COMMAND_LIVE, kind: 'execute', status: 'in_progress', rawInput: { command: process.env.MOCK_COMMAND_LIVE, cwd } });
