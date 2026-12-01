@@ -59,8 +59,8 @@ TGTHR is a tool for software development and is not directed at children.
 
 ## Changes to this policy
 
-Changes are made in this file. Its history is public: https://github.com/sychurchilly/spark-ide/commits/main/PRIVACY.md
+Changes are made in this file. Its history is public: https://github.com/sychurchilly/tgthr-ide/commits/main/PRIVACY.md
 
 ## Contact
 
-Questions and requests: open an issue at https://github.com/sychurchilly/spark-ide/issues
+Questions and requests: open an issue at https://github.com/sychurchilly/tgthr-ide/issues

@@ -125,6 +125,6 @@
       "artifactName": "TGTHR-${version}-store-${arch}.${ext}"
     }
   },
-  "repository": "github:sychurchilly/spark-ide",
-  "homepage": "https://github.com/sychurchilly/spark-ide"
+  "repository": "github:sychurchilly/tgthr-ide",
+  "homepage": "https://github.com/sychurchilly/tgthr-ide"
 }

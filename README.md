@@ -2,7 +2,7 @@
 
 A minimal code editor with an AI assistant that can run entirely on your own computer, or use a cloud model when the computer is not powerful enough.
 
-TGTHR was first published under the working name "Spark"; some links and the repository name still say so.
+TGTHR was first published under the working name "Spark".
 
 ## What it does
 
