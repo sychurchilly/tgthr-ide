@@ -21,7 +21,15 @@ TGTHR was first published under the working name "Spark".
 
 ## Install
 
-Download the installer for your system from the [Releases](../../releases) page.
+**Windows, the quick way.** Open PowerShell and paste:
+
+```
+irm https://raw.githubusercontent.com/sychurchilly/tgthr-ide/main/install.ps1 | iex
+```
+
+This downloads the newest installer for your computer, checks it against the published file, and starts it. Installing this way does not show the "Windows protected your PC" warning. You can read [the script](install.ps1) first; it is short.
+
+**Or download it yourself.** Download the installer for your system from the [Releases](../../releases) page.
 
 | System | File |
 |---|---|
