@@ -17,7 +17,7 @@ function parseHead(line) {
   if (/^HEAD \(no branch\)/.test(s)) return { branch: '', ahead: 0, behind: 0 };
   const m = /^(.+?)(?:\.\.\.\S+)?(?: \[(.+)\])?$/.exec(s) || [];
   const extra = m[2] || '';
-  return { branch: (m[1] || '').trim(), ahead: Number((/ahead (\d+)/.exec(extra) || [])[1] || 0), behind: Number((/behind (\d+)/.exec(extra) || [])[1] || 0) };
+  return { upstream: /\.\.\.\S/.test(s) && !/\bgone\b/.test(extra), branch: (m[1] || '').trim(), ahead: Number((/ahead (\d+)/.exec(extra) || [])[1] || 0), behind: Number((/behind (\d+)/.exec(extra) || [])[1] || 0) };
 }
 
 // { repo, branch, ahead, behind, files: [{ path, state }] } where state is M (changed), A (new) or D (deleted).
@@ -55,13 +55,48 @@ async function original(root, rel) {
   return r.ok ? r.out : null;
 }
 
-// Commit everything that has changed, with the given message.
-async function commit(root, message) {
+// Plain words for the usual reasons a pull or push does not go through.
+function explain(r, doing) {
+  const why = `${r.err}\n${r.out}`;
+  if (/could not read Username|Authentication failed|terminal prompts disabled|Permission denied \(publickey\)|could not read Password/i.test(why)) return `git needs you to sign in to the server before it can ${doing}. Open the Terminal and run "git ${doing}" once; after that it works from here.`;
+  if (/Could not resolve host|unable to access|Connection (timed out|refused)|Network is unreachable/i.test(why)) return 'Could not reach the server. Check the internet connection and try again.';
+  if (/Not possible to fast-forward|diverg|non-fast-forward|fetch first|rejected/i.test(why)) return doing === 'push' ? 'The server has changes you do not have yet. Pull first, then push.' : 'Your commits and the server\'s have gone different ways, so they need merging by hand. Open the Terminal and run "git pull".';
+  if (/would be overwritten|Please commit your changes or stash/i.test(why)) return 'Some of your changed files would be overwritten. Commit them (or revert them) first, then pull.';
+  if (/No configured push destination|does not appear to be a git repository|No such remote|no upstream|There is no tracking information/i.test(why)) return 'This project is not connected to a server yet. Add one in the Terminal with "git remote add origin <address>".';
+  return (r.err || r.out).split('\n').filter(Boolean).slice(-3).join('\n') || `git could not ${doing}.`;
+}
+
+// Bring in the server's commits, only when that needs no merging.
+async function pull(root) {
+  const r = await run(root, ['pull', '--ff-only'], 120000);
+  if (!r.ok) return { ok: false, message: explain(r, 'pull') };
+  return { ok: true, message: /Already up to date/i.test(r.out) ? 'Already up to date.' : 'Pulled the latest changes.' };
+}
+
+// Send this branch's commits to the server. A branch the server has not seen is published under the same name.
+async function push(root) {
+  let r = await run(root, ['push'], 120000);
+  if (!r.ok && /no upstream branch|has no upstream|--set-upstream/i.test(`${r.err}\n${r.out}`)) r = await run(root, ['push', '-u', 'origin', 'HEAD'], 120000);
+  if (!r.ok) return { ok: false, message: explain(r, 'push') };
+  return { ok: true, message: /Everything up-to-date/i.test(`${r.err}\n${r.out}`) ? 'Nothing new to push.' : 'Pushed.' };
+}
+
+// Put one file back to how it was at the last commit.
+async function discard(root, rel) {
+  const p = `./${String(rel || '').replace(/\\/g, '/')}`;
+  if (p === './') return { ok: false, message: 'No file was named.' };
+  const r = await run(root, ['checkout', 'HEAD', '--', p], 60000);
+  return r.ok ? { ok: true, message: 'Reverted.' } : { ok: false, message: (r.err || r.out).split('\n').filter(Boolean).slice(-2).join('\n') || 'git could not revert the file.' };
+}
+
+// Commit what has changed, with the given message: everything in the project, or only the files named.
+async function commit(root, message, files) {
   const text = String(message || '').trim();
   if (!text) return { ok: false, message: 'Write a short message saying what changed.' };
-  const add = await run(root, ['add', '-A', '--', '.'], 60000); // this project only, if it sits inside a bigger repository
+  const only = Array.isArray(files) && files.length ? files.map((f) => `./${String(f).replace(/\\/g, '/')}`) : null;
+  const add = await run(root, ['add', '-A', '--', ...(only || ['.'])], 60000); // this project only, if it sits inside a bigger repository
   if (!add.ok) return { ok: false, message: add.err || 'git could not add the files.' };
-  const c = await run(root, ['commit', '-m', text], 60000);
+  const c = await run(root, only ? ['commit', '-m', text, '--only', '--', ...only] : ['commit', '-m', text], 60000);
   if (!c.ok) {
     const why = `${c.err}\n${c.out}`;
     if (/nothing to commit/i.test(why)) return { ok: false, message: 'There is nothing to commit.' };
@@ -71,4 +106,4 @@ async function commit(root, message) {
   return { ok: true, message: (c.out.split('\n').find(Boolean) || 'Committed.').trim() };
 }
 
-module.exports = { info, original, commit, parseHead };
+module.exports = { info, original, commit, pull, push, discard, parseHead };

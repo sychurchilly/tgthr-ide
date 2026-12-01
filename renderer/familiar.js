@@ -45,6 +45,7 @@ async function scmChanged(given) {
   if (sideView === 'scm') drawScm();
 }
 const STATE_WORD = { M: 'Changed', A: 'New', D: 'Deleted' };
+const scmSkip = new Set(); // files unticked in the list: left out of the next commit
 let scmMsg = null; // the commit message box, kept across redraws so typing is never disturbed
 function drawScm() {
   const box = $('scm');
@@ -58,7 +59,28 @@ function drawScm() {
   const where = el('div', 'scm-branch');
   where.innerHTML = iconSvg('git');
   where.append(el('span', null, git.branch || 'no branch'));
-  if (git.ahead || git.behind) where.append(el('span', 'scm-sync', `${git.ahead ? `↑${git.ahead}` : ''}${git.ahead && git.behind ? ' ' : ''}${git.behind ? `↓${git.behind}` : ''}`));
+  // Pull and push, with how many commits are waiting each way.
+  const sync = async (which) => {
+    if (gitBusy) return;
+    gitBusy = which;
+    drawScm();
+    let r;
+    try { r = await (which === 'pull' ? api.gitPull() : api.gitPush()); } catch (e) { r = { ok: false, message: cleanError(e) }; }
+    gitBusy = false;
+    notice(r.message, r.ok ? 'notice' : 'error');
+    if (which === 'pull' && r.ok && typeof refreshTree === 'function') { await refreshTree(); if (typeof refreshCleanTabs === 'function') await refreshCleanTabs(); }
+    await (typeof refreshGit === 'function' ? refreshGit() : scmChanged());
+    drawScm();
+  };
+  const pullBtn = el('button', 'ghost scm-sync', gitBusy === 'pull' ? 'Pulling…' : `Pull${git.behind ? ` ↓${git.behind}` : ''}`);
+  pullBtn.title = 'Bring in the latest commits from the server';
+  pullBtn.disabled = !!gitBusy || !git.upstream;
+  pullBtn.onclick = () => sync('pull');
+  const pushBtn = el('button', 'ghost scm-sync', gitBusy === 'push' ? 'Pushing…' : `Push${git.ahead ? ` ↑${git.ahead}` : ''}`);
+  pushBtn.title = git.upstream ? 'Send your commits to the server' : 'Publish this branch to the server';
+  pushBtn.disabled = !!gitBusy;
+  pushBtn.onclick = () => sync('push');
+  where.append(el('span', 'spacer'), pullBtn, pushBtn);
   box.append(where);
   if (!git.files.length) { box.append(el('div', 'scm-note', 'Nothing has changed since the last commit.')); return; }
   if (!scmMsg) {
@@ -69,9 +91,12 @@ function drawScm() {
     scmMsg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); if (scmMsg.commit) scmMsg.commit(); } });
   }
   const msg = scmMsg;
-  const go = el('button', 'primary scm-commit', gitBusy ? 'Committing…' : `Commit ${git.files.length} file${git.files.length === 1 ? '' : 's'}`);
-  go.disabled = gitBusy;
-  go.title = 'Commit every change listed below (Ctrl+Enter)';
+  // Files unticked in the list are left out of the commit.
+  for (const p of [...scmSkip]) if (!git.files.some((f) => f.path === p)) scmSkip.delete(p);
+  const chosen = git.files.filter((f) => !scmSkip.has(f.path));
+  const go = el('button', 'primary scm-commit', gitBusy === true ? 'Committing…' : `Commit ${chosen.length} file${chosen.length === 1 ? '' : 's'}`);
+  go.disabled = !!gitBusy || !chosen.length;
+  go.title = 'Commit the ticked files below (Ctrl+Enter)';
   const commit = async () => {
     if (gitBusy) return;
     if (!msg.value.trim()) { msg.focus(); return notice('Write a short message saying what changed, then commit.'); }
@@ -79,7 +104,9 @@ function drawScm() {
     gitBusy = true;
     drawScm();
     let r;
-    try { r = await api.gitCommit(msg.value); } catch (e) { r = { ok: false, message: cleanError(e) }; }
+    const picked = git.files.filter((f) => !scmSkip.has(f.path)).map((f) => f.path);
+    if (!picked.length) { gitBusy = false; drawScm(); return notice('Tick at least one file to commit.'); }
+    try { r = await api.gitCommit(msg.value, picked.length === git.files.length ? null : picked); } catch (e) { r = { ok: false, message: cleanError(e) }; }
     gitBusy = false;
     if (r.ok) {
       msg.value = '';
@@ -94,12 +121,26 @@ function drawScm() {
   box.append(msg, go, el('div', 'scm-count', `Changes · ${git.files.length}`));
   const list = el('div', 'scm-list');
   for (const f of git.files) {
-    const row = el('button', `scm-row s-${f.state.toLowerCase()}`);
+    const row = el('div', `scm-row s-${f.state.toLowerCase()}`);
+    row.tabIndex = 0;
+    row.onkeydown = (e) => { if (e.key === 'Enter' && e.target === row) row.click(); };
     const name = f.path.split('/').pop();
     const dir = f.path.slice(0, f.path.length - name.length).replace(/\/$/, '');
     const icon = el('span', 'ficon');
     icon.innerHTML = iconSvg(fileKind(name));
-    row.append(icon, el('span', 'scm-name', name), el('span', 'scm-dir', dir), el('span', 'scm-state', f.state === 'A' ? 'U' : f.state));
+    const tick = el('input', 'scm-tick');
+    tick.type = 'checkbox';
+    tick.checked = !scmSkip.has(f.path);
+    tick.title = 'Include this file in the commit';
+    tick.onclick = (e) => { e.stopPropagation(); if (tick.checked) scmSkip.delete(f.path); else scmSkip.add(f.path); drawScm(); };
+    row.append(tick, icon, el('span', 'scm-name', name), el('span', 'scm-dir', dir));
+    if (f.state === 'M' || f.state === 'D') {
+      const back = el('span', 'scm-back', '↩');
+      back.title = 'Revert this file to the last commit';
+      back.onclick = (e) => { e.stopPropagation(); if (typeof revertToCommit === 'function') revertToCommit(f.path); };
+      row.append(back);
+    }
+    row.append(el('span', 'scm-state', f.state === 'A' ? 'U' : f.state));
     row.title = `${f.path}\n${STATE_WORD[f.state] || 'Changed'} since the last commit. Click to see what changed.`;
     row.onclick = () => openGitDiff(f).catch((e) => notice(cleanError(e), 'error'));
     list.append(row);
@@ -165,6 +206,7 @@ function familiarTabs() {
   });
   const pos = editor.getPosition();
   if (pos) $('status-pos').textContent = `Ln ${pos.lineNumber}, Col ${pos.column}`;
+  crumbs.scrollLeft = crumbs.scrollWidth;
   const o = t.model.getOptions();
   $('status-indent').textContent = `${o.insertSpaces ? 'Spaces' : 'Tab size'}: ${o.tabSize}`;
   $('status-lang').textContent = langName(t.model, activePath);

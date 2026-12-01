@@ -1095,7 +1095,11 @@ function registerIpc() {
   const noRepo = { repo: false, branch: '', ahead: 0, behind: 0, files: [] };
   ipcMain.handle('git:info', () => (ws && path.resolve(ws.root) !== path.resolve(defaultProjectDir()) ? git.info(ws.root) : noRepo));
   ipcMain.handle('git:original', (_e, rel) => { if (!ws || !String(rel || '').trim()) return null; return git.original(ws.root, ws.rel(ws.abs(String(rel)))); });
-  ipcMain.handle('git:commit', (_e, message) => (ws ? git.commit(ws.root, message) : { ok: false, message: 'No project is open.' }));
+  const noProject = { ok: false, message: 'No project is open.' };
+  ipcMain.handle('git:commit', (_e, message, files) => (ws ? git.commit(ws.root, message, Array.isArray(files) ? files.map((f) => ws.rel(ws.abs(String(f)))) : null) : noProject));
+  ipcMain.handle('git:pull', () => (ws ? git.pull(ws.root) : noProject));
+  ipcMain.handle('git:push', () => (ws ? git.push(ws.root) : noProject));
+  ipcMain.handle('git:discard', (_e, rel) => (ws && String(rel || '').trim() ? git.discard(ws.root, ws.rel(ws.abs(String(rel)))) : noProject));
   ipcMain.handle('servers:download', () => { servers.downloadMissing(); });
   ipcMain.handle('servers:cancel', () => { servers.cancelDownload(); });
   ipcMain.handle('servers:retry', () => { servers.retry(); });
@@ -1267,7 +1271,29 @@ if (!app.requestSingleInstanceLock()) {
    try {
     if (process.platform === 'darwin') {
       // On macOS the Edit menu is what makes Cmd+C, Cmd+V, Cmd+A and Cmd+Z work in every text field.
-      Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
+      // File and View run the same actions as the menus in the window on Windows and Linux.
+      const item = (label, id, accelerator) => ({ label, accelerator, click: () => toWindow('menu', id) });
+      Menu.setApplicationMenu(Menu.buildFromTemplate([
+        { role: 'appMenu' },
+        { label: 'File', submenu: [
+          item('New File…', 'newFile'), item('New Folder…', 'newFolder'), item('New Project…', 'newProject'), item('Open Folder…', 'openFolder', 'Cmd+O'),
+          { type: 'separator' },
+          item('Save', 'save', 'Cmd+S'), item('Save All', 'saveAll', 'Alt+Cmd+S'),
+          { type: 'separator' },
+          item('Revert File', 'revert'), item('Revert File to Last Commit', 'revertCommit'),
+          { type: 'separator' },
+          item('Close Tab', 'closeTab', 'Cmd+W'), item('Close Project', 'closeProject', 'Shift+Cmd+W'),
+        ] },
+        { role: 'editMenu' },
+        { label: 'View', submenu: [
+          item('Command Palette', 'commands', 'Shift+Cmd+P'), item('Go to File', 'goToFile', 'Cmd+P'), item('Search Project', 'searchProject', 'Shift+Cmd+F'),
+          { type: 'separator' },
+          item('Files', 'toggleFiles', 'Cmd+B'), item('Source Control', 'sourceControl'), item('Terminal', 'terminal', 'Cmd+`'), item('Problems', 'problems'),
+          { type: 'separator' },
+          item('Settings', 'settings', 'Cmd+,'),
+        ] },
+        { role: 'windowMenu' },
+      ]));
       // The terminal helper must be runnable; some downloads of it arrive without that permission.
       try {
         const base = path.join(__dirname, 'node_modules', 'node-pty', 'prebuilds');
@@ -1317,6 +1343,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', () => {
+    try { agent?.stop(); } catch { /* nothing running */ }
     saveSessionNow();
     killTerm();
     servers?.stopAll();

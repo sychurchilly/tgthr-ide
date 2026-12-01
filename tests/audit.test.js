@@ -326,6 +326,35 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
       check('git: names with accents, other scripts and spaces come through as they are', odd.includes('caf\u00e9 \u65e5\u672c.txt') && odd.includes('my notes.txt'), JSON.stringify(odd));
       const c = await git.commit(repo, 'second');
       check('git: commit records everything', c.ok && (await git.info(repo)).files.length === 0, c.message);
+
+      // Commit only the files chosen; revert one file; push to and pull from a server (a folder standing in for one).
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\nthree\n');
+      fs.writeFileSync(path.join(repo, 'keep out.txt'), 'not yet\n');
+      const part = await git.commit(repo, 'only a', ['a.txt']);
+      const after = (await git.info(repo)).files.map((f) => f.path).join(',');
+      check('git: only the ticked files are committed', part.ok && after === 'keep out.txt', `${part.message} | left: ${after}`);
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'scribble\n');
+      const back = await git.discard(repo, 'a.txt');
+      check('git: reverting a file brings back the last commit', back.ok && fs.readFileSync(path.join(repo, 'a.txt'), 'utf8') === 'one\ntwo\nthree\n', back.message);
+      const server = tmp('server');
+      execFileSync('git', ['init', '-q', '--bare', '-b', 'main', server], { stdio: 'ignore', windowsHide: true });
+      const none = await git.pull(repo);
+      check('git: pulling with no server set gives a plain reason', none.ok === false && !/fatal/.test(none.message), none.message);
+      g('remote', 'add', 'origin', server);
+      const up = await git.push(repo);
+      const head = await git.info(repo);
+      check('git: push publishes the branch and links it', up.ok && head.upstream === true && head.ahead === 0, `${up.message} | upstream=${head.upstream}`);
+      // Someone else pushes a commit; pull brings it in.
+      const other = tmp('other');
+      execFileSync('git', ['clone', '-q', server, other], { stdio: 'ignore', windowsHide: true });
+      const o = (...args) => execFileSync('git', args, { cwd: other, stdio: 'ignore', windowsHide: true });
+      o('config', 'user.name', 'Other'); o('config', 'user.email', 'other@example.com');
+      fs.writeFileSync(path.join(other, 'from-other.txt'), 'hi\n');
+      o('add', '-A'); o('commit', '-qm', 'theirs'); o('push', '-q');
+      execFileSync('git', ['fetch', '-q'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+      const behind = (await git.info(repo)).behind;
+      const down = await git.pull(repo);
+      check('git: pull brings in the server\'s commits', behind === 1 && down.ok && fs.existsSync(path.join(repo, 'from-other.txt')), `behind=${behind} ${down.message}`);
     }
   }
 

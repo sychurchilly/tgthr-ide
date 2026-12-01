@@ -1270,6 +1270,7 @@ async function start() {
   await initUi2();
   await initCloud();
   if (typeof initFamiliar === 'function') initFamiliar();
+  if (typeof initMenus === 'function') initMenus();
 
   const input = $('input');
   input.addEventListener('input', autoGrow);

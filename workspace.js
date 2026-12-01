@@ -37,7 +37,7 @@ class Workspace {
     const dir = this.abs(rel);
     const entries = await fs.readdir(dir, { withFileTypes: true });
     return entries
-      .filter((e) => !(e.isDirectory() && IGNORE.has(e.name)))
+      .filter((e) => !(e.isDirectory() && IGNORE.has(e.name)) && !/^(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(e.name))
       .map((e) => ({ name: e.name, dir: e.isDirectory(), path: this.rel(path.join(dir, e.name)) }))
       .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
   }

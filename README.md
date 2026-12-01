@@ -10,7 +10,8 @@ TGTHR was first published under the working name "Spark".
 
 - **Your projects, already there:** the first time TGTHR opens it lists the projects it found on the computer, most recently changed first.
 - **Familiar layout:** an icon rail (files, search, source control, settings), the path above the open file, Problems, Output and Terminal in the bottom panel, and the branch, problem counts, line and language in the status bar.
-- **Source control:** see what changed since the last commit, compare a file with it, and commit, using the git already on your computer.
+- **Menus:** File, Edit and View, with Save, Save All, Revert File and Revert File to Last Commit where you expect them (in the menu bar on macOS).
+- **Source control:** see what changed since the last commit, compare a file with it, choose which files to commit, revert a file, and pull and push, using the git already on your computer.
 - **Editor:** file tree, tabs, split view, terminal, project search, light and dark themes.
 - **Assistant:** describe a change in plain words; the assistant reads the project and edits the files while you watch. Every change can be undone, per file or back to any earlier message.
 - **Local models:** on a computer with enough GPU memory, TGTHR runs three models itself with [llama.cpp](https://github.com/ggml-org/llama.cpp): an orchestrator that rewrites your message into a clear prompt, a coder that does the work, and a small model for autocomplete. Nothing leaves the machine. The setup screen checks the computer and offers the sets it can run:

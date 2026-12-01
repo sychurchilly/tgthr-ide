@@ -228,6 +228,8 @@ function showMenu(ev, items) {
   for (const it of items) {
     if (it === '-') { m.append(el('hr')); continue; }
     const b = el('button', it.danger ? 'danger' : '', it.label);
+    if (it.keys) b.append(el('span', 'mkey', it.keys)); // the shortcut, shown at the right
+    b.disabled = !!it.disabled;
     b.onclick = () => { hideMenu(); it.run(); };
     m.append(b);
   }
