@@ -79,6 +79,25 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     acp.disposeAll();
   }
 
+  // 2c. Output sent in pieces while a command runs (ChatGPT / Codex's way), with the command's own exit code.
+  {
+    const dir = tmp('cmdlive');
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'first line\n');
+    const { agent, events } = newAgent(dir);
+    acp.disposeAll();
+    process.env.MOCK_COMMAND_LIVE = 'npm install';
+    const live = acp.getAgent('kimi', dir, 't');
+    await agent.sendExternal({ text: 'x', checkpointId: 1 }, live);
+    delete process.env.MOCK_COMMAND_LIVE;
+    const cmds = events.filter((e) => e.type === 'cmd');
+    const out = cmds.filter((e) => e.phase === 'data').map((e) => e.text).join('');
+    const end = cmds.find((e) => e.phase === 'end');
+    check('plan command, live output: every piece reaches the Output panel', cmds[0] && cmds[0].command === 'npm install' && out === 'installing\nadded 3 packages\n', JSON.stringify(out));
+    check('plan command, live output: the command\'s own exit code is shown', !!end && end.code === 2 && end.status === 'exit code 2', JSON.stringify(end));
+    check('plans work like other models: edits go in, commands ask', live.options.mode && live.options.mode.value === 'acceptEdits', JSON.stringify(live.options.mode && live.options.mode.value));
+    acp.disposeAll();
+  }
+
   // 3. Stop pressed while the agent is still starting: the request never runs.
   {
     const dir = tmp('stop');

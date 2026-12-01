@@ -12,11 +12,12 @@ console.log('Mock agent starting (this banner line is not JSON)');
 // What can be chosen: two models, and the bigger one has more thinking levels.
 let model = 'small';
 let level = 'low';
+let mode = 'default';
 const levelsOf = () => (model === 'big' ? ['default', 'low', 'medium', 'high', 'xhigh'] : ['default', 'low', 'medium']);
 const options = () => [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'default', name: 'Default (recommended)', description: 'Small' }, { value: 'small', name: 'Small', description: 'Quick' }, { value: 'big', name: 'Big', description: 'Careful' }] },
   { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: level, options: levelsOf().map((v) => ({ value: v, name: v })) },
-  { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'auto', options: [{ value: 'auto', name: 'Auto' }] },
+  { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'default', name: 'Manual' }, { value: 'acceptEdits', name: 'Accept edits' }, { value: 'auto', name: 'Auto' }] },
 ];
 
 async function handle(msg) {
@@ -28,6 +29,7 @@ async function handle(msg) {
   if (msg.method === 'session/set_config_option') {
     if (msg.params.configId === 'model') { model = msg.params.value; if (!levelsOf().includes(level)) level = 'low'; }
     if (msg.params.configId === 'effort') level = msg.params.value;
+    if (msg.params.configId === 'mode') mode = msg.params.value;
     return out({ id: msg.id, result: { configOptions: options() } });
   }
   if (msg.method === 'session/prompt') {
@@ -51,6 +53,13 @@ async function handle(msg) {
       update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed', content: [{ type: 'diff', path: file, oldText: r.content, newText: next }] });
     } else update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'failed' });
     update(s, { sessionUpdate: 'plan', entries: [{ content: 'Read notes.txt', priority: 'high', status: 'completed' }, { content: 'Add a line', priority: 'medium', status: allowed ? 'completed' : 'pending' }] });
+    if (process.env.MOCK_COMMAND_LIVE) {
+      // Codex's way: the title is the command, output comes in pieces while it runs, the exit code at the end.
+      update(s, { sessionUpdate: 'tool_call', toolCallId: 't4', title: process.env.MOCK_COMMAND_LIVE, kind: 'execute', status: 'in_progress', rawInput: { command: process.env.MOCK_COMMAND_LIVE, cwd } });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't4', _meta: { terminal_output_delta: { terminal_id: 't4', data: 'installing\n' } } });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't4', _meta: { terminal_output_delta: { terminal_id: 't4', data: 'added 3 packages' } } });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't4', status: 'failed', _meta: { terminal_exit: { terminal_id: 't4', exit_code: 2, signal: null } } });
+    }
     if (process.env.MOCK_COMMAND) {
       update(s, { sessionUpdate: 'tool_call', toolCallId: 't3', title: 'Terminal', kind: 'execute', status: 'pending', rawInput: {} });
       update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't3', status: 'in_progress', rawInput: { command: process.env.MOCK_COMMAND, description: 'Run the tests' } });

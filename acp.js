@@ -449,7 +449,21 @@ class AcpAgent {
       // Shown in the Output panel, typed out, the same as a command run by a local or API model.
       if (running) t.emit({ type: 'cmd', phase: 'start', id: u.toolCallId, command: tool.command || tool.title || 'command' });
     }
-    if (running && tool.started) {
+    // Output as it is printed. Agents send it in one of two ways: in pieces while the command runs
+    // (a "terminal output" note on the update), or as text with the result. Both end up in the Output panel.
+    const meta = u._meta && typeof u._meta === 'object' ? u._meta : {};
+    if (running) {
+      for (const key of ['terminal_output_delta', 'terminal_output']) {
+        const piece = meta[key];
+        if (piece && typeof piece.data === 'string' && piece.data) { tool.live = true; tool.held = (tool.held || '') + piece.data; }
+      }
+      const ended = meta.terminal_exit;
+      if (ended && typeof ended === 'object' && Number.isInteger(ended.exit_code)) tool.exit = ended.exit_code;
+      // Pieces that arrived before the command was announced are passed on once it has been.
+      if (tool.started && tool.held) { const text = tool.held; tool.held = ''; tool.lastChar = text.slice(-1); t.emit({ type: 'cmd', phase: 'data', id: u.toolCallId, text }); }
+      if (tool.started && over && tool.live && tool.lastChar && tool.lastChar !== '\n') t.emit({ type: 'cmd', phase: 'data', id: u.toolCallId, text: '\n' });
+    }
+    if (running && tool.started && !tool.live) {
       // What the command printed, as far as the agent has reported it; only the new part is passed on.
       let text = (u.content || []).map((c) => (c && c.type === 'content' ? textOf(c.content) : '')).join('');
       if (!text && over && !tool.sent) {
@@ -464,7 +478,7 @@ class AcpAgent {
       tool.done = true;
       if (running) {
         // Some agents give the command's own exit code; otherwise go by whether the tool succeeded.
-        const given = u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput.exit_code ?? u.rawOutput.exitCode) : undefined;
+        const given = Number.isInteger(tool.exit) ? tool.exit : (u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput.exit_code ?? u.rawOutput.exitCode) : undefined);
         const code = Number.isInteger(given) ? given : (u.status === 'completed' ? 0 : 1);
         t.emit({ type: 'cmd', phase: 'end', id: u.toolCallId, code, status: code === 0 ? 'finished' : (Number.isInteger(given) ? 'exit code ' + given : 'failed') });
       }
@@ -479,7 +493,7 @@ class AcpAgent {
   takeOptions(list) {
     if (!Array.isArray(list)) return;
     const o = readOptions(list);
-    if (o.model || o.level) { this.options = o; optionCache.set(this.id, o); }
+    if (o.model || o.level || o.mode) { this.options = o; optionCache.set(this.id, o); }
   }
   async setOption(kind, value) {
     const o = this.options && this.options[kind];
@@ -492,6 +506,15 @@ class AcpAgent {
   // Put the person's chosen model and thinking level in force. The model goes first: the levels on
   // offer depend on it, and a level the new model does not have is simply left as the model's own.
   async applyPrefs() {
+    // How much the agent asks before acting. TGTHR works one way for every kind of model: file edits
+    // are written straight in, where they can be reviewed, kept or undone, and commands ask first.
+    // Where the agent offers that way of working, choose it.
+    const mode = this.options && this.options.mode;
+    const want = mode && WORK_MODES.find((v) => mode.choices.some((c) => c.value === v));
+    if (want && mode.value !== want && !this.modeTried) {
+      this.modeTried = true; // once per start of the agent: if it refuses, it keeps its own way
+      try { await this.setOption('mode', want); } catch { /* the agent keeps its own way of asking */ }
+    }
     const p = prefs[this.id];
     if (!p) return;
     for (const kind of ['model', 'level']) {
@@ -846,6 +869,8 @@ async function signIn(id, cwd, version) {
 // ----- model and thinking level inside a plan -----
 // Each agent says what can be chosen (its "config options"). TGTHR shows two of them: the model and
 // the thinking level. The lists are the agent's own, so they are whatever the person's plan offers.
+// The agents' own names for "accept file edits, ask before running commands".
+const WORK_MODES = ['acceptEdits'];
 const optionCache = new Map(); // agent id -> what it last offered
 let prefs = {};                // agent id -> { model, level }: what the person chose
 function setPrefs(p) { prefs = p && typeof p === 'object' ? { ...p } : {}; }
@@ -858,7 +883,7 @@ function readOptions(configOptions) {
     const choices = flat.filter((c) => c && typeof c.value === 'string').map((c) => ({ value: c.value, name: String(c.name || c.value), note: String(c.description || '') }));
     return choices.length ? { id: String(o.id), value: String(o.currentValue), choices } : null;
   };
-  return { model: pick('model'), level: pick('thought_level') };
+  return { model: pick('model'), level: pick('thought_level'), mode: pick('mode') };
 }
 // Remember a choice and return what is now on offer (the thinking levels change with the model).
 async function chooseOption(id, kind, value, cwd, version) {
