@@ -1069,3 +1069,7 @@ button.crumb:hover { color: var(--text); }
 .edits-path { flex: 1; min-width: 0; font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .edits-more { padding: 2px 0; font-size: 12px; color: var(--faint); }
 .msg.edits.stale { opacity: 0.6; }
+
+/* the logo: a T in two pieces */
+.brand-mark { width: 13px; height: 13px; border-radius: 0; background: none; transform: none; flex: none; }
+body.theme-light .brand-mark rect:last-child { fill: #1b1d22; }

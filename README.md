@@ -1,3 +1,5 @@
+<img src="assets/icon-256.png" width="88" alt="TGTHR logo">
+
 # TGTHR
 
 A minimal code editor with an AI assistant that can run entirely on your own computer, or use a cloud model when the computer is not powerful enough.
