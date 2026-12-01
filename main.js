@@ -116,6 +116,7 @@ const DEFAULT_SETTINGS = {
   modelContext: {},          // "provider/model" -> context size in tokens, when the provider reports it
   customBaseUrl: '',
   cloudNoticeSeen: false,
+  checkUpdates: true,        // ask GitHub for the latest version on start and a few times a day
 };
 
 function getSettings() {
@@ -164,6 +165,7 @@ const settingsInfo = () => {
   const s = getSettings();
   return {
     settings: s,
+    store: !!process.windowsStore, // installed from the Microsoft Store
     hardware: { gb: Math.round(hardware.gb * 10) / 10, source: hardware.source },
     localNeedsGB: LOCAL_NEEDS_GB,
     canRunLocal: canRunLocal(hardware.gb),
@@ -282,7 +284,9 @@ function setUpdate(patch) {
 }
 
 async function checkForUpdate(manual = false) {
+  if (process.windowsStore) return update;
   if (!manual && !app.isPackaged) return update;
+  if (!manual && getSettings().checkUpdates === false) return update; // switched off in Settings > Updates
   if (update.state === 'downloading' || update.state === 'installing') return update;
   if (!manual && update.state === 'ready') return update;
   setUpdate({ state: 'checking', message: '' });
@@ -946,6 +950,7 @@ function registerIpc() {
     const next = { ...before };
     const p = patch && typeof patch === 'object' ? patch : {};
     if (p.theme === 'dark' || p.theme === 'light') next.theme = p.theme;
+    if (typeof p.checkUpdates === 'boolean') next.checkUpdates = p.checkUpdates;
     if (Number.isFinite(p.fontSize)) next.fontSize = Math.max(10, Math.min(24, Math.round(p.fontSize)));
     if (Number.isFinite(p.warmAt)) next.warmAt = Math.max(40, Math.min(110, Math.round(p.warmAt)));
     if (Number.isFinite(p.hotAt)) next.hotAt = Math.max(next.warmAt + 1, Math.min(120, Math.round(p.hotAt)));

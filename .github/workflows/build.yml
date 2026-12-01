@@ -56,6 +56,88 @@ jobs:
         shell: bash
         run: ls -la release
 
+      # ----- Windows code signing (SignPath Foundation, free for open source) -----
+      # Runs only once signing has been set up: the repository variable SIGNPATH_ORGANIZATION_ID
+      # and the secret SIGNPATH_API_TOKEN (Settings > Secrets and variables > Actions).
+      # Each installer is sent to SignPath, which signs it after the release is approved there,
+      # and the signed copy replaces the unsigned one before anything is published.
+      - name: Upload the x64 installer for signing
+        id: unsigned-x64
+        if: matrix.target == 'win' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-win-x64
+          path: release/*-win-x64.exe
+          if-no-files-found: error
+
+      - name: Sign the x64 installer
+        if: matrix.target == 'win' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'spark-ide' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned-x64.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed/x64
+
+      - name: Upload the arm64 installer for signing
+        id: unsigned-arm64
+        if: matrix.target == 'win' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-win-arm64
+          path: release/*-win-arm64.exe
+          if-no-files-found: error
+
+      - name: Sign the arm64 installer
+        if: matrix.target == 'win' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'spark-ide' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned-arm64.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed/arm64
+
+      - name: Use the signed installers
+        if: matrix.target == 'win' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: bash
+        run: |
+          for arch in x64 arm64; do
+            signed=$(ls signed/$arch/*.exe | head -n 1)
+            test -n "$signed" || { echo "No signed installer came back for $arch"; exit 1; }
+            cp "$signed" "release/$(basename "$signed")"
+          done
+          ls -la release
+
+      # ----- Microsoft Store package -----
+      # Built only once the app's identity from Partner Center has been saved as repository
+      # variables (STORE_IDENTITY_NAME, STORE_PUBLISHER, STORE_PUBLISHER_NAME). The packages are
+      # attached to the run for uploading to Partner Center; Microsoft signs them on publication.
+      - name: Build the Microsoft Store packages
+        if: matrix.target == 'win' && vars.STORE_IDENTITY_NAME != ''
+        shell: bash
+        run: |
+          for arch in ${{ matrix.archs }}; do node scripts/build-store.js "$arch"; done
+        env:
+          STORE_IDENTITY_NAME: ${{ vars.STORE_IDENTITY_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'win' && vars.STORE_IDENTITY_NAME != ''
+        with:
+          name: Spark-store
+          path: release/*.appx
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v4
         with:
           name: Spark-${{ matrix.target }}

@@ -44,7 +44,8 @@ Early and changing quickly. Local models have been tested on one machine (Window
 - In local mode nothing is sent anywhere.
 - In cloud mode your messages, and the parts of your code the assistant reads, are sent to the provider you chose. The app shows a "Cloud" marker whenever this is the case.
 - Usage figures are the token counts the provider returns. A cost is shown only when the provider itself reports one.
-- The app checks this repository's Releases page for a newer version on start.
+- The app checks this repository's Releases page for a newer version on start. This can be turned off in Settings > Updates.
+- While installing, the Windows installer downloads the three coding agents from the public npm registry.
 - To list your projects when it opens, Spark looks through your home folder for folders that are projects (ones holding a `.git` folder or a project file such as `package.json`), and reads the recent-folder lists of VS Code, Cursor and similar editors if they are installed. It records only each folder's location, its git branch and when it last changed. The list is kept in Spark's settings file on your computer and is not sent anywhere. On macOS, Documents, Desktop and Downloads are searched only if you choose "Find more projects", because the system asks for permission first.
 
 ## Build from source
@@ -59,7 +60,20 @@ npx electron-builder --win --x64
 
 ## Licence
 
-No licence has been chosen yet. Until one is added, the code is published for reading and personal use only.
+Spark is open source under the [MIT licence](LICENSE).
+
+The installer also fetches three coding agents from their makers' own official packages (Claude Code, Codex and Kimi Code). Those are separate programs under their makers' terms. They are not part of Spark's source and are not inside the installer.
+
+## Code signing policy
+
+The Windows installers are not signed yet. An application for free signing for open-source projects is planned; once it is in place, this is the policy that applies.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+
+- **What is signed:** only installers built from this repository's source by the [Build installers](.github/workflows/build.yml) workflow on GitHub's own build machines. Nothing built on a personal computer is signed.
+- **Committers and reviewers:** [@sychurchilly](https://github.com/sychurchilly). Changes from anyone else arrive as pull requests and are reviewed before they are merged.
+- **Approvers:** [@sychurchilly](https://github.com/sychurchilly). Every release is approved by hand before it is signed.
+- **Privacy policy:** see [Privacy](#privacy). Spark will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, with one exception: it asks GitHub for the latest version number, which can be turned off in Settings > Updates.
 
 ## Installed agents
 

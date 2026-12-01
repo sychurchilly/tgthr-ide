@@ -160,7 +160,7 @@ function drawUpdates(u) {
     line.textContent = `You have ${u.current}, the newest version.${u.checkedAt ? ` Checked ${new Date(u.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.` : ''}`;
   } else {
     title.textContent = `Spark ${u.current || ''}`.trim();
-    line.textContent = 'Spark looks for new versions when it starts and a few times a day.';
+    line.textContent = cfg().checkUpdates === false ? 'Automatic checks are off. Use Check now to look for a new version.' : 'Spark looks for new versions when it starts and a few times a day.';
   }
   if (u.state !== 'checking' && u.state !== 'downloading' && u.state !== 'installing') actions.append(btn('Check now', 'ghost', api.updateCheck));
   if (u.url && (u.state === 'available' || u.state === 'error' || u.state === 'ready')) {
@@ -176,6 +176,16 @@ function drawUpdates(u) {
 function renderUpdates(body) {
   updateBox = el('div', 'ubox');
   body.append(updateBox);
+  if (appInfo && appInfo.store) {
+    updateBox.append(el('div', 'shint sintro', `This copy of Spark (${appInfo.version}) was installed from the Microsoft Store, which keeps it up to date. There is nothing to do here.`));
+    return;
+  }
+  const auto = el('input');
+  auto.type = 'checkbox';
+  auto.checked = cfg().checkUpdates !== false;
+  auto.onchange = async () => { try { appInfo = await api.settingsSet({ checkUpdates: auto.checked }); } catch (e) { notice(cleanError(e), 'error'); } auto.checked = cfg().checkUpdates !== false; };
+  body.append(field('Check for updates automatically', 'When on, Spark asks GitHub for the latest version number when it starts and a few times a day. Nothing else is sent.', auto));
+  if (cfg().checkUpdates === false) { if (!updateWatched) { updateWatched = true; api.onUpdateStatus(drawUpdates); } api.updateGet().then(drawUpdates).catch(() => {}); return; }
   if (!updateWatched) { updateWatched = true; api.onUpdateStatus(drawUpdates); }
   api.updateGet().then((u) => { drawUpdates(u); if (u.state === 'idle') api.updateCheck().then(drawUpdates).catch(() => {}); }).catch(() => {});
 }
