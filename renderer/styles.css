@@ -1097,3 +1097,5 @@ body.no-sidebar #rail-scm.on { color: var(--faint); box-shadow: none; }
 div.scm-row { box-sizing: border-box; }
 #crumbs { overflow-x: auto; scrollbar-width: none; }
 #crumbs::-webkit-scrollbar { display: none; }
+a.flink { color: var(--accent); cursor: pointer; text-decoration: none; }
+a.flink:hover { text-decoration: underline; }

@@ -649,7 +649,13 @@ function testCounts(out) {
   const num = (re) => { const m = re.exec(out); return m ? Number(m[1]) : null; };
   let passed = null, failed = null, total = null;
   const jest = /Tests:\s+(.*?)(\d+) total/.exec(out);
-  if (jest) { total = Number(jest[2]); failed = num(/Tests:.*?(\d+) failed/) || 0; passed = num(/Tests:.*?(\d+) passed/) || 0; }
+  // Vitest prints "Test Files  280 passed (280)" and then "Tests  3062 passed (3062)": the second is the one that counts.
+  const vitest = /^\s*Tests\s+(.*)\((\d+)\)\s*$/m.exec(out);
+  if (vitest && /passed|failed/.test(vitest[1])) {
+    total = Number(vitest[2]);
+    passed = Number((/(\d+) passed/.exec(vitest[1]) || [])[1] || 0);
+    failed = Number((/(\d+) failed/.exec(vitest[1]) || [])[1] || 0);
+  } else if (jest) { total = Number(jest[2]); failed = num(/Tests:.*?(\d+) failed/) || 0; passed = num(/Tests:.*?(\d+) passed/) || 0; }
   else if (/\d+ (passed|failed)(,| in |\s*$)/m.test(out)) { passed = num(/(\d+) passed/) || 0; failed = (num(/(\d+) failed/) || 0) + (num(/(\d+) errors?\b/) || 0); total = passed + failed; }
   else if (/^[#ℹ] pass \d+/m.test(out)) { passed = num(/^[#ℹ] pass (\d+)/m) || 0; failed = num(/^[#ℹ] fail (\d+)/m) || 0; total = passed + failed; }
   else if (/test result:/.test(out)) { passed = 0; failed = 0; for (const m of out.matchAll(/test result: \w+\. (\d+) passed; (\d+) failed/g)) { passed += Number(m[1]); failed += Number(m[2]); } total = passed + failed; }

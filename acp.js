@@ -379,6 +379,29 @@ class AcpAgent {
     return null;                                                    // not there at the start: the agent created it
   }
 
+  // A command as people would type it: agents often put "cd <the project> &&" in front, which says nothing.
+  tidyCommand(command) {
+    const text = String(command || '');
+    const dir = this.root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const short = text.replace(new RegExp(`^cd\\s+(["']?)${dir}[\\\\/]?\\1\\s*(&&|;)\\s*`), '');
+    return short.trim() ? short : text;
+  }
+  // Type a command into the Output panel, then whatever it has printed so far.
+  typeCommand(t, id, tool) {
+    if (tool.typed || tool.denied || this.turn !== t) return;
+    tool.typed = true;
+    clearTimeout(tool.timer);
+    t.emit({ type: 'cmd', phase: 'start', id, command: this.tidyCommand(tool.command || tool.title || 'command') });
+    this.flushOutput(t, id, tool);
+  }
+  flushOutput(t, id, tool) {
+    if (!tool.typed || !tool.held || this.turn !== t) return;
+    const text = tool.held;
+    tool.held = '';
+    tool.lastChar = text.slice(-1);
+    t.emit({ type: 'cmd', phase: 'data', id, text });
+  }
+
   async onPermission({ toolCall, options }) {
     const opts = Array.isArray(options) ? options : [];
     const pick = (kinds) => { for (const k of kinds) { const o = opts.find((x) => x.kind === k); if (o) return o; } return null; };
@@ -386,8 +409,17 @@ class AcpAgent {
     const tc = toolCall || {};
     // Take a copy of any file it is about to change, so the change can be undone.
     for (const loc of tc.locations || []) { const rel = this.inProject(loc.path); if (rel && /edit|delete|move/.test(tc.kind || 'edit')) await this.turn.beforeChange(rel, this.before(rel)); }
-    const what = String(tc.title || (this.tools.get(tc.toolCallId) || {}).title || 'take an action').slice(0, 400);
-    const ok = await this.turn.approve(what);
+    const what = this.tidyCommand(String(tc.title || (this.tools.get(tc.toolCallId) || {}).title || 'take an action')).slice(0, 400);
+    let asked = this.tools.get(tc.toolCallId);
+    if (!asked && tc.toolCallId) { asked = { title: String(tc.title || ''), kind: tc.kind || 'other', started: false, done: false, paths: [] }; this.tools.set(tc.toolCallId, asked); }
+    if (asked) { asked.asking = true; clearTimeout(asked.timer); }
+    const turn = this.turn;
+    const ok = await turn.approve(what);
+    if (asked) {
+      asked.asking = false;
+      if (ok) { asked.allowed = true; if (asked.started && asked.kind === 'execute') this.typeCommand(turn, tc.toolCallId, asked); }
+      else asked.denied = true;
+    }
     const chosen = ok ? pick(['allow_once', 'allow_always']) : pick(['reject_once', 'reject_always']);
     return chosen ? { outcome: { outcome: 'selected', optionId: chosen.optionId } } : { outcome: { outcome: 'cancelled' } };
   }
@@ -397,7 +429,16 @@ class AcpAgent {
     const t = this.turn;
     if (!u || !t) return;
     const textOf = (c) => (c && c.type === 'text' && typeof c.text === 'string' ? c.text : '');
-    if (u.sessionUpdate === 'agent_message_chunk') { const s = textOf(u.content); if (s) t.emit({ type: 'token', agent: 'coder', kind: 'content', text: s }); return; }
+    if (u.sessionUpdate === 'agent_message_chunk') {
+      let s = textOf(u.content);
+      if (!s) return;
+      // Words that follow a step are a new thought: without this they run straight on from the last sentence.
+      if (this.afterTool && this.spoke && !/^\s*\n/.test(s)) s = `\n\n${s}`;
+      this.afterTool = false;
+      this.spoke = true;
+      t.emit({ type: 'token', agent: 'coder', kind: 'content', text: s });
+      return;
+    }
     if (u.sessionUpdate === 'agent_thought_chunk') { const s = textOf(u.content); if (s) t.emit({ type: 'token', agent: 'coder', kind: 'reasoning', text: s }); return; }
     if (u.sessionUpdate === 'plan' || u.sessionUpdate === 'plan_update') {
       const entries = (u.entries || (u.plan && u.plan.entries) || []).map((e) => ({ text: String(e.content || ''), status: e.status || 'pending' })).filter((e) => e.text);
@@ -430,59 +471,78 @@ class AcpAgent {
     }
     if (changes) for (const rel of tool.paths) await t.beforeChange(rel, this.before(rel));
 
-    const name = KIND_TOOL[tool.kind] || tool.title || 'Working';
-    const args = tool.paths[0] && (tool.kind === 'read' || changes) ? { path: tool.paths[0] }
-      : tool.kind === 'execute' ? { command: tool.command || tool.title }
-        : tool.kind === 'search' ? { query: tool.title } : {};
-    // A file tool is announced once its file is known (it often arrives in a second message), so the chat line can name it.
     const fileTool = tool.kind === 'read' || changes;
     const running = tool.kind === 'execute';
     const over = u.status === 'completed' || u.status === 'failed';
     tool.seen = (tool.seen || 0) + 1;
-    // A command is announced once the agent has said what the command is. It often opens the tool
-    // with only a label ("Terminal") and sends the command itself a moment later.
-    const ready = running ? (!!tool.command || over || tool.seen > 3)
-      : (!fileTool || tool.paths.length > 0 || !first || over);
+    this.afterTool = true; // the agent's next words start a new paragraph
+    if (Object.keys(raw).length) tool.inputKnown = true;
+    for (const k of ['pattern', 'query', 'glob', 'regex']) if (typeof raw[k] === 'string' && raw[k] && !tool.query) tool.query = raw[k];
+    // Housekeeping tools (the agent's own to-do list, its notes to itself) are not steps worth a line in the chat.
+    if (!fileTool && !running && /^(todo ?(list|write)?|todo_write|update_plan|think)$/i.test(tool.title.trim())) tool.quiet = true;
+
+    // What the chat line says: the same words whichever agent it is.
+    const describe = () => {
+      if (running) return ['run_command', { command: this.tidyCommand(tool.command || tool.title || 'command') }];
+      if (fileTool && tool.paths[0]) return [KIND_TOOL[tool.kind], { path: tool.paths[0] }];
+      if (tool.kind === 'search' || (tool.kind === 'read' && tool.query)) return ['search', { query: tool.query || tool.title }];
+      return [tool.title || 'Working', {}];
+    };
+    // A step is announced once it can be named. Agents often open a tool with only a label
+    // ("Terminal", "Read", "Bash") and send the command or the file a moment later, sometimes after
+    // many small messages while its details are still being written.
+    const ready = tool.quiet ? false
+      : running ? (!!tool.command || over || tool.seen > 80)
+        : fileTool ? (tool.paths.length > 0 || tool.inputKnown || over || tool.seen > 80)
+          : true;
     if (!tool.started && ready) {
       tool.started = true;
+      const [name, args] = describe();
+      tool.said = [name, args];
       t.emit({ type: 'tool', agent: 'coder', id: u.toolCallId, name, args, phase: 'start' });
-      // Shown in the Output panel, typed out, the same as a command run by a local or API model.
-      if (running) t.emit({ type: 'cmd', phase: 'start', id: u.toolCallId, command: tool.command || tool.title || 'command' });
     }
-    // Output as it is printed. Agents send it in one of two ways: in pieces while the command runs
-    // (a "terminal output" note on the update), or as text with the result. Both end up in the Output panel.
-    const meta = u._meta && typeof u._meta === 'object' ? u._meta : {};
+
     if (running) {
+      // Output as it is printed. Agents send it in one of two ways: in pieces while the command runs
+      // (a "terminal output" note on the update), or as text with the result. Text sent before the
+      // result is something else (a description, or the command's own details) and is not output.
+      const meta = u._meta && typeof u._meta === 'object' ? u._meta : {};
       for (const key of ['terminal_output_delta', 'terminal_output']) {
         const piece = meta[key];
         if (piece && typeof piece.data === 'string' && piece.data) { tool.live = true; tool.held = (tool.held || '') + piece.data; }
       }
       const ended = meta.terminal_exit;
       if (ended && typeof ended === 'object' && Number.isInteger(ended.exit_code)) tool.exit = ended.exit_code;
-      // Pieces that arrived before the command was announced are passed on once it has been.
-      if (tool.started && tool.held) { const text = tool.held; tool.held = ''; tool.lastChar = text.slice(-1); t.emit({ type: 'cmd', phase: 'data', id: u.toolCallId, text }); }
-      if (tool.started && over && tool.live && tool.lastChar && tool.lastChar !== '\n') t.emit({ type: 'cmd', phase: 'data', id: u.toolCallId, text: '\n' });
-    }
-    if (running && tool.started && !tool.live) {
-      // What the command printed, as far as the agent has reported it; only the new part is passed on.
-      let text = (u.content || []).map((c) => (c && c.type === 'content' ? textOf(c.content) : '')).join('');
-      if (!text && over && !tool.sent) {
-        const ro = u.rawOutput;
-        text = typeof ro === 'string' ? ro : ro && typeof ro === 'object' ? [ro.stdout, ro.stderr, ro.output].filter((s) => typeof s === 'string' && s).join('\n') : '';
+      if (over && !tool.live) {
+        let text = (u.content || []).map((c) => (c && c.type === 'content' ? textOf(c.content) : '')).join('');
+        if (!text) {
+          const ro = u.rawOutput;
+          text = typeof ro === 'string' ? ro : ro && typeof ro === 'object' ? [ro.stdout, ro.stderr, ro.output].filter((x) => typeof x === 'string' && x).join('\n') : '';
+        }
+        text = text.replace(/^\s*```[\w-]*\r?\n/, '').replace(/\r?\n```\s*$/, '');
+        if (text) tool.held = (tool.held || '') + text;
       }
-      text = text.replace(/^\s*```[\w-]*\r?\n/, '').replace(/\r?\n```\s*$/, '');
-      const sent = tool.sent || 0;
-      if (text.length > sent) { tool.sent = text.length; t.emit({ type: 'cmd', phase: 'data', id: u.toolCallId, text: `${text.slice(sent)}${over && !text.endsWith('\n') ? '\n' : ''}` }); }
+      // The command is typed into the Output panel when it actually runs: straight away for an agent
+      // that does not ask, and only after the answer for one that asks first.
+      if (tool.started && !tool.typed && !tool.denied && !tool.asking) {
+        if (tool.allowed || over || tool.live || u.status === 'in_progress') this.typeCommand(t, u.toolCallId, tool);
+        else if (!tool.timer) tool.timer = setTimeout(() => { if (!tool.asking) this.typeCommand(t, u.toolCallId, tool); }, 1500); // no question came: it is running
+      }
+      this.flushOutput(t, u.toolCallId, tool);
     }
     if (!tool.done && over) {
       tool.done = true;
-      if (running) {
+      clearTimeout(tool.timer);
+      if (running && tool.typed) {
+        if (tool.lastChar && tool.lastChar !== '\n') t.emit({ type: 'cmd', phase: 'data', id: u.toolCallId, text: '\n' });
         // Some agents give the command's own exit code; otherwise go by whether the tool succeeded.
         const given = Number.isInteger(tool.exit) ? tool.exit : (u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput.exit_code ?? u.rawOutput.exitCode) : undefined);
         const code = Number.isInteger(given) ? given : (u.status === 'completed' ? 0 : 1);
         t.emit({ type: 'cmd', phase: 'end', id: u.toolCallId, code, status: code === 0 ? 'finished' : (Number.isInteger(given) ? 'exit code ' + given : 'failed') });
       }
-      t.emit({ type: 'tool', agent: 'coder', id: u.toolCallId, name, args, ok: u.status === 'completed', phase: 'end' });
+      // The line in the chat ends with the best description there is now (the file or command may have been named late).
+      const [name, args] = tool.quiet ? ['', {}] : describe();
+      if (tool.started) t.emit({ type: 'tool', agent: 'coder', id: u.toolCallId, name: tool.said ? tool.said[0] : name, args: tool.said && JSON.stringify(tool.said[1]) !== '{}' ? tool.said[1] : args, ok: u.status === 'completed', phase: 'end' });
       if (changes && u.status === 'completed') for (const rel of tool.paths) t.changed(rel);
       // A command (or any tool that is not a plain read or search) may have changed files on its own.
       if (!/^(read|search|think|fetch)$/.test(tool.kind)) await this.catchUp();
@@ -575,6 +635,8 @@ class AcpAgent {
     sent = true;
     try {
       let r;
+      this.spoke = false;
+      this.afterTool = false;
       await this.applyPrefs(); // a choice made since the last message
       if (signal.aborted) throw stopped();
       try { r = await this.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }); }

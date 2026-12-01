@@ -75,7 +75,7 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     const out = cmds.filter((e) => e.phase === 'data').map((e) => e.text).join('');
     const end = cmds.find((e) => e.phase === 'end');
     check('plan command: typed into the Output panel with what it printed', !!start && start.command === 'npm test' && out === '2 passed\n' && !!end && end.code === 0, JSON.stringify(cmds).slice(0, 200));
-    check('plan command: start, output, end arrive in that order', cmds.map((e) => e.phase).join(',') === 'start,data,end', cmds.map((e) => e.phase).join(','));
+    check('plan command: start, output, end arrive in that order', /^start,(data,)+end$/.test(cmds.map((e) => e.phase).join(',')), cmds.map((e) => e.phase).join(','));
     acp.disposeAll();
   }
 
@@ -96,6 +96,55 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     check('plan command, live output: the command\'s own exit code is shown', !!end && end.code === 2 && end.status === 'exit code 2', JSON.stringify(end));
     check('plans work like other models: edits go in, commands ask', live.options.mode && live.options.mode.value === 'acceptEdits', JSON.stringify(live.options.mode && live.options.mode.value));
     acp.disposeAll();
+  }
+
+  // 2d. What the first real runs on a Mac showed, for each plan's agent.
+  {
+    const run = async (envName, allow) => {
+      const dir = tmp('real');
+      fs.writeFileSync(path.join(dir, 'notes.txt'), 'first line\n');
+      const events = [];
+      const ws = new Workspace(dir);
+      const agent = new Agent(ws, { emit: (e) => events.push(e), approve: async (what) => { events.push({ type: 'asked', what }); return allow; }, reviewBrief: async () => ({ ok: true, text: '' }) });
+      acp.disposeAll();
+      process.env[envName] = '1';
+      await agent.sendExternal({ text: 'x', checkpointId: 1 }, acp.getAgent('kimi', dir, 't'));
+      delete process.env[envName];
+      acp.disposeAll();
+      return events;
+    };
+    // Claude
+    let ev = await run('MOCK_CLAUDE', true);
+    let line = ev.filter((e) => e.type === 'asked' || e.type === 'cmd').map((e) => (e.type === 'asked' ? 'asked' : e.phase));
+    const c1 = ev.filter((e) => e.type === 'cmd' && e.id === 'c1');
+    check('Claude: the command is typed only after it is approved', line.indexOf('asked') >= 0 && line.indexOf('asked') < line.indexOf('start'), line.join(','));
+    check('Claude: the output is whole, and its description is not mistaken for output', c1.filter((e) => e.phase === 'data').map((e) => e.text).join('') === 'Tests  3062 passed (3062)\n', JSON.stringify(c1.filter((e) => e.phase === 'data').map((e) => e.text)));
+    check('Claude: "cd <the project> &&" is left off the command', c1[0] && c1[0].command === 'npm test 2>&1 | tail -40' && ev.some((e) => e.type === 'tool' && e.id === 'c1' && e.args.command === 'npm test 2>&1 | tail -40'), c1[0] && c1[0].command);
+    const said = ev.filter((e) => e.type === 'token' && e.kind === 'content').map((e) => e.text).join('');
+    check('separate messages are separate paragraphs', said.includes('First thought.\n\nSecond thought.'), JSON.stringify(said.slice(0, 80)));
+    check('the agent\'s own to-do list is not shown as a step', !ev.some((e) => e.type === 'tool' && /todo/i.test(e.name)));
+    ev = await run('MOCK_CLAUDE', false);
+    check('Claude: a command that is refused is never typed', !ev.some((e) => e.type === 'cmd' && e.id === 'c1'), JSON.stringify(ev.filter((e) => e.type === 'cmd' && e.id === 'c1')));
+    // Kimi
+    ev = await run('MOCK_KIMI', true);
+    const k1 = ev.filter((e) => e.type === 'cmd' && e.id === 'k1');
+    const ktool = ev.find((e) => e.type === 'tool' && e.id === 'k1' && e.phase === 'start');
+    check('Kimi: the chat names the command, not "Bash"', !!ktool && ktool.args.command === 'npm run build', ktool && JSON.stringify(ktool.args));
+    check('Kimi: only what the command printed reaches Output, not its details', k1.filter((e) => e.phase === 'data').map((e) => e.text).join('') === 'built ok\n' && k1[0].command === 'npm run build', JSON.stringify(k1.map((e) => e.text || e.command)));
+    const kread = ev.find((e) => e.type === 'tool' && e.id === 'k2' && e.phase === 'start');
+    check('Kimi: "Read" names the file', !!kread && kread.name === 'read_file' && kread.args.path === 'notes.txt', kread && JSON.stringify(kread));
+    const kgrep = ev.find((e) => e.type === 'tool' && e.id === 'k3' && e.phase === 'start');
+    check('Kimi: a search says what was searched for', !!kgrep && kgrep.name === 'search' && kgrep.args.query === 'darkMode', kgrep && JSON.stringify(kgrep));
+  }
+  // 2e. Test counts read the line that counts tests.
+  {
+    const src = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+    const body = src.slice(src.indexOf('function testCounts(out) {'), src.indexOf('// The command runs through the user\'s login shell'));
+    const testCounts = new Function(`${body}; return testCounts;`)();
+    const v = testCounts(' Test Files  280 passed (280)\n      Tests  3062 passed (3062)\n   Start at  13:01:30\n');
+    check('test counts: Vitest\'s tests are counted, not its files', !!v && v.passed === 3062 && v.total === 3062 && v.failed === 0, JSON.stringify(v));
+    const f = testCounts(' Test Files  1 failed | 279 passed (280)\n      Tests  2 failed | 3060 passed (3062)\n');
+    check('test counts: failures are read from the same line', !!f && f.failed === 2 && f.passed === 3060, JSON.stringify(f));
   }
 
   // 3. Stop pressed while the agent is still starting: the request never runs.

@@ -53,6 +53,33 @@ async function handle(msg) {
       update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed', content: [{ type: 'diff', path: file, oldText: r.content, newText: next }] });
     } else update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'failed' });
     update(s, { sessionUpdate: 'plan', entries: [{ content: 'Read notes.txt', priority: 'high', status: 'completed' }, { content: 'Add a line', priority: 'medium', status: allowed ? 'completed' : 'pending' }] });
+    if (process.env.MOCK_CLAUDE) {
+      // Claude: a description arrives as text before anything runs, it asks first, and the output comes with the result.
+      const cmd = `cd ${cwd} && npm test 2>&1 | tail -40`;
+      update(s, { sessionUpdate: 'tool_call', toolCallId: 'c1', title: cmd, kind: 'execute', status: 'pending', rawInput: { command: cmd, description: 'Run the test suite' }, content: [{ type: 'content', content: { type: 'text', text: 'Run the test suite' } }] });
+      const answer = await ask('session/request_permission', { sessionId: s, toolCall: { toolCallId: 'c1', title: 'npm test 2>&1 | tail -40', kind: 'execute' }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] });
+      if (answer.outcome && answer.outcome.optionId === 'yes') update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '```console\nTests  3062 passed (3062)\n```' } }] });
+      else update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'failed' });
+      update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'First thought.' } });
+      update(s, { sessionUpdate: 'tool_call', toolCallId: 'c2', title: 'TodoList', kind: 'other', status: 'completed' });
+      update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Second thought.' } });
+    }
+    if (process.env.MOCK_KIMI) {
+      // Kimi: a tool opens with only its name, its details arrive in many small pieces, then it is named properly.
+      const args = JSON.stringify({ command: 'npm run build', timeout: 120 });
+      update(s, { sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Bash', kind: 'execute', status: 'pending', content: [{ type: 'content', content: { type: 'text', text: '' } }] });
+      for (let i = 4; i <= args.length; i += 4) update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'in_progress', content: [{ type: 'content', content: { type: 'text', text: args.slice(0, i) } }] });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'k1', title: 'Build the site', kind: 'execute', status: 'in_progress', rawInput: { command: 'npm run build', timeout: 120 }, content: [{ type: 'content', content: { type: 'text', text: args } }] });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'built ok' } }], rawOutput: 'built ok' });
+      const fargs = JSON.stringify({ file_path: file });
+      update(s, { sessionUpdate: 'tool_call', toolCallId: 'k2', title: 'Read', kind: 'read', status: 'pending', content: [{ type: 'content', content: { type: 'text', text: '' } }] });
+      for (let i = 5; i <= fargs.length; i += 5) update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'k2', status: 'in_progress', content: [{ type: 'content', content: { type: 'text', text: fargs.slice(0, i) } }] });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'k2', title: 'Read', kind: 'read', status: 'in_progress', rawInput: { file_path: file }, locations: [{ path: file }] });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'k2', status: 'completed' });
+      update(s, { sessionUpdate: 'tool_call', toolCallId: 'k3', title: 'Grep', kind: 'read', status: 'pending' });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'k3', title: 'Grep', kind: 'read', status: 'in_progress', rawInput: { pattern: 'darkMode' } });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'k3', status: 'completed' });
+    }
     if (process.env.MOCK_COMMAND_LIVE) {
       // Codex's way: the title is the command, output comes in pieces while it runs, the exit code at the end.
       update(s, { sessionUpdate: 'tool_call', toolCallId: 't4', title: process.env.MOCK_COMMAND_LIVE, kind: 'execute', status: 'in_progress', rawInput: { command: process.env.MOCK_COMMAND_LIVE, cwd } });

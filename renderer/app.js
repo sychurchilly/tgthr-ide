@@ -26,6 +26,8 @@ const expanded = new Set();   // open folders in the tree
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const inline = (s) => s
+  // A link to a file in the project ("[README.md](/path/to/README.md:12)") opens that file.
+  .replace(/\[([^\]\n]+)\]\(((?!https?:|mailto:)[^)\s]+)\)/g, (_m, text, target) => `<a class="flink" data-path="${target}">${text}</a>`)
   .replace(/`([^`\n]+)`/g, '<code>$1</code>')
   .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
 function md(src) {
@@ -1220,6 +1222,21 @@ async function start() {
   $('send').onclick = sendMessage;
   window.addEventListener('keydown', () => { lastUserKey = Date.now(); }, true);
   window.addEventListener('focus', () => { refreshCleanTabs(); });
+  messagesEl().addEventListener('click', async (e) => {
+    const a = e.target instanceof Element ? e.target.closest('a.flink') : null;
+    if (!a) return;
+    e.preventDefault();
+    const m = /^(.*?)(?::(\d+))?(?::\d+)?$/.exec(a.dataset.path || '');
+    let p = (m && m[1] || '').replace(/\\/g, '/');
+    const line = m && m[2] ? Number(m[2]) : 0;
+    try {
+      const rootDir = String((await api.getState()).root || '').replace(/\\/g, '/');
+      if (rootDir && p.toLowerCase().startsWith(`${rootDir.toLowerCase()}/`)) p = p.slice(rootDir.length + 1);
+      if (/^([a-z]:)?\//i.test(p)) return notice('That file is outside this project.');
+      await openFile(normPath(p));
+      if (line && activePath === normPath(p)) { editor.revealLineInCenter(line); editor.setPosition({ lineNumber: line, column: 1 }); }
+    } catch (err) { notice(cleanError(err), 'error'); }
+  });
   // Files changed outside TGTHR while it is open.
   let fsBusy = false;
   let fsAgain = null;
