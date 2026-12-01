@@ -24,7 +24,8 @@ function configure({ agentsDir, runtime, npmCli }) { home.dir = agentsDir; if (r
 const accountsDir = () => (home.dir ? path.join(path.dirname(home.dir), 'accounts') : '');
 const ACCOUNT_VARS = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', kimi: 'KIMI_CODE_HOME' };
 // Keys and tokens in the environment would also count as "signed in" without anyone choosing to.
-const BORROWED = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'KIMI_API_KEY', 'MOONSHOT_API_KEY'];
+const BORROWED = ['CLAUDE_CODE_USE_FOUNDRY', 'ANTHROPIC_FOUNDRY_API_KEY', 'AWS_BEARER_TOKEN_BEDROCK', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_CUSTOM_HEADERS', 'OPENAI_BASE_URL', 'OPENAI_ORG_ID',
+  'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'KIMI_API_KEY', 'MOONSHOT_API_KEY'];
 function agentEnv(extra = {}) {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (BORROWED.includes(k.toUpperCase())) delete env[k];
@@ -415,6 +416,8 @@ class AcpAgent {
     const raw = u.rawInput && typeof u.rawInput === 'object' ? u.rawInput : {};
     for (const k of ['file_path', 'path', 'abs_path', 'filePath', 'absolute_path', 'notebook_path']) { const rel = this.inProject(raw[k]); if (rel && !tool.paths.includes(rel)) tool.paths.push(rel); }
     if (tool.kind === 'execute' && typeof raw.command === 'string' && raw.command) tool.command = raw.command;
+    // Some agents put the command in the title instead, once they know it ("Terminal" is only the placeholder).
+    else if (tool.kind === 'execute' && !tool.command && tool.title && !/^(terminal|shell|bash|command)$/i.test(tool.title.trim())) tool.command = tool.title;
     const changes = /^(edit|delete|move)$/.test(tool.kind);
     // What a file held before the agent changed it, from the diff it reports.
     for (const c of u.content || []) {
@@ -433,10 +436,38 @@ class AcpAgent {
         : tool.kind === 'search' ? { query: tool.title } : {};
     // A file tool is announced once its file is known (it often arrives in a second message), so the chat line can name it.
     const fileTool = tool.kind === 'read' || changes;
-    const ready = !fileTool || tool.paths.length > 0 || !first || u.status === 'completed' || u.status === 'failed';
-    if (!tool.started && ready) { tool.started = true; t.emit({ type: 'tool', agent: 'coder', id: u.toolCallId, name, args, phase: 'start' }); }
-    if (!tool.done && (u.status === 'completed' || u.status === 'failed')) {
+    const running = tool.kind === 'execute';
+    const over = u.status === 'completed' || u.status === 'failed';
+    tool.seen = (tool.seen || 0) + 1;
+    // A command is announced once the agent has said what the command is. It often opens the tool
+    // with only a label ("Terminal") and sends the command itself a moment later.
+    const ready = running ? (!!tool.command || over || tool.seen > 3)
+      : (!fileTool || tool.paths.length > 0 || !first || over);
+    if (!tool.started && ready) {
+      tool.started = true;
+      t.emit({ type: 'tool', agent: 'coder', id: u.toolCallId, name, args, phase: 'start' });
+      // Shown in the Output panel, typed out, the same as a command run by a local or API model.
+      if (running) t.emit({ type: 'cmd', phase: 'start', id: u.toolCallId, command: tool.command || tool.title || 'command' });
+    }
+    if (running && tool.started) {
+      // What the command printed, as far as the agent has reported it; only the new part is passed on.
+      let text = (u.content || []).map((c) => (c && c.type === 'content' ? textOf(c.content) : '')).join('');
+      if (!text && over && !tool.sent) {
+        const ro = u.rawOutput;
+        text = typeof ro === 'string' ? ro : ro && typeof ro === 'object' ? [ro.stdout, ro.stderr, ro.output].filter((s) => typeof s === 'string' && s).join('\n') : '';
+      }
+      text = text.replace(/^\s*```[\w-]*\r?\n/, '').replace(/\r?\n```\s*$/, '');
+      const sent = tool.sent || 0;
+      if (text.length > sent) { tool.sent = text.length; t.emit({ type: 'cmd', phase: 'data', id: u.toolCallId, text: `${text.slice(sent)}${over && !text.endsWith('\n') ? '\n' : ''}` }); }
+    }
+    if (!tool.done && over) {
       tool.done = true;
+      if (running) {
+        // Some agents give the command's own exit code; otherwise go by whether the tool succeeded.
+        const given = u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput.exit_code ?? u.rawOutput.exitCode) : undefined;
+        const code = Number.isInteger(given) ? given : (u.status === 'completed' ? 0 : 1);
+        t.emit({ type: 'cmd', phase: 'end', id: u.toolCallId, code, status: code === 0 ? 'finished' : (Number.isInteger(given) ? 'exit code ' + given : 'failed') });
+      }
       t.emit({ type: 'tool', agent: 'coder', id: u.toolCallId, name, args, ok: u.status === 'completed', phase: 'end' });
       if (changes && u.status === 'completed') for (const rel of tool.paths) t.changed(rel);
       // A command (or any tool that is not a plain read or search) may have changed files on its own.
@@ -482,11 +513,12 @@ class AcpAgent {
     let s;
     try { s = await open(); } catch (err) {
       if (!(err.code === -32000 || AUTH_NEEDED.test(String(err.message)))) throw err;
-      // Not signed in. Some agents can start their own sign-in (a browser window); others need the terminal.
-      const own = methods.find((m) => m.type !== 'terminal');
-      if (!own) throw new Error(`${this.spec.name} is not signed in. Open Settings > Accounts and choose Sign in.`);
-      try { await this.request('authenticate', { methodId: own.id }, 300000); s = await open(); }
-      catch { throw new Error(`${this.spec.name} is not signed in. Open Settings > Accounts and choose Sign in.`); }
+      // Not signed in. Say so; the window then starts this plan's own sign-in, where it can be seen and cancelled.
+      void methods;
+      const e = new Error(`${this.spec.name} is not signed in.`);
+      e.notSignedIn = this.id;
+      this.dispose(); // start afresh once they have signed in
+      throw e;
     }
     this.sessionId = s.sessionId;
     this.takeOptions(s.configOptions);
@@ -521,6 +553,7 @@ class AcpAgent {
     try {
       let r;
       await this.applyPrefs(); // a choice made since the last message
+      if (signal.aborted) throw stopped();
       try { r = await this.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }); }
       catch (err) {
         if (err.code === -32000 || /authentication required|not (logged|signed) in|please (log|sign) in|unauthori[sz]ed/i.test(String(err.message))) {

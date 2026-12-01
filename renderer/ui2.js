@@ -183,7 +183,7 @@ function renderUpdates(body) {
   const auto = el('input');
   auto.type = 'checkbox';
   auto.checked = cfg().checkUpdates !== false;
-  auto.onchange = async () => { try { appInfo = await api.settingsSet({ checkUpdates: auto.checked }); } catch (e) { notice(cleanError(e), 'error'); } auto.checked = cfg().checkUpdates !== false; };
+  auto.onchange = async () => { try { appInfo = await api.settingsSet({ checkUpdates: auto.checked }); } catch (e) { notice(cleanError(e), 'error'); } auto.checked = cfg().checkUpdates !== false; api.updateGet().then(drawUpdates).catch(() => {}); };
   body.append(field('Check for updates automatically', 'When on, TGTHR asks GitHub for the latest version number when it starts and a few times a day. Nothing else is sent.', auto));
   if (cfg().checkUpdates === false) { if (!updateWatched) { updateWatched = true; api.onUpdateStatus(drawUpdates); } api.updateGet().then(drawUpdates).catch(() => {}); return; }
   if (!updateWatched) { updateWatched = true; api.onUpdateStatus(drawUpdates); }
@@ -573,20 +573,24 @@ function changedAgo(ms) {
 }
 function shortPath(p, home) {
   let s = String(p);
-  if (home && s.toLowerCase().startsWith(String(home).toLowerCase())) s = `~${s.slice(home.length)}`;
+  if (home && s.toLowerCase().startsWith(String(home).toLowerCase()) && (s.length === home.length || /[\\/]/.test(s.charAt(home.length)))) s = `~${s.slice(home.length)}`;
   return s.replace(/\\/g, '/');
 }
 async function newProject() {
+  if (busy) return notice('The assistant is still working. Wait for it to finish, or stop it, then start a new project.');
   const name = await uiAsk({ title: 'New project', placeholder: 'Project name', ok: 'Create' });
   if (!name) return;
   try { await openFolder(await api.projectsCreate(name)); } catch (e) { notice(cleanError(e), 'error'); }
 }
 
+let recentsRun = 0;
 async function renderRecents() {
+  const run = ++recentsRun;
   const box = $('recents');
   const side = $('home-projects');
   let data = { list: [] };
   try { data = await api.projectsList(); } catch { /* none */ }
+  if (run !== recentsRun) return; // a newer refresh has started
   const home = atHome && data.list.length > 0;
   document.body.classList.toggle('home-projects', home);
   $('welcome').classList.toggle('home', home);
@@ -598,13 +602,16 @@ async function renderRecents() {
     // Inside a project (or with nothing found): a short list of other recent folders, as before.
     let list = [];
     try { list = await api.recentFolders(); } catch { /* none */ }
+    if (run !== recentsRun) return;
+    box.textContent = '';
     list = list.filter((r) => !r.open).slice(0, 6);
     if (!list.length) return;
     box.append(el('div', 'rtitle', 'Recent projects'));
     for (const r of list) {
       const row = el('button', 'ghost ritem');
       row.title = r.path;
-      row.append(el('span', 'rname', r.name), el('span', 'rpath', r.path));
+      const where = el('span', 'rpath'); where.append(el('bdi', null, r.path));
+      row.append(el('span', 'rname', r.name), where);
       row.onclick = () => openFolder(r.path);
       box.append(row);
     }

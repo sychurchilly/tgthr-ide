@@ -34,6 +34,7 @@ function initRail() {
 let git = { repo: false, branch: '', ahead: 0, behind: 0, files: [] };
 let gitBusy = false;
 async function scmChanged(given) {
+  if ((atHome || !hasFolder) && sideView === 'scm') showSide('files');
   try { git = given || (await api.gitInfo()) || git; } catch { git = { repo: false, branch: '', ahead: 0, behind: 0, files: [] }; }
   const n = git.files.length;
   $('rail-scm-count').textContent = n ? String(n > 99 ? '99+' : n) : '';
@@ -44,11 +45,12 @@ async function scmChanged(given) {
   if (sideView === 'scm') drawScm();
 }
 const STATE_WORD = { M: 'Changed', A: 'New', D: 'Deleted' };
+let scmMsg = null; // the commit message box, kept across redraws so typing is never disturbed
 function drawScm() {
   const box = $('scm');
-  const keep = box.querySelector('textarea');
-  const typed = keep ? keep.value : '';
-  const hadFocus = keep && document.activeElement === keep;
+  const hadFocus = !!scmMsg && document.activeElement === scmMsg;
+  const sel = scmMsg ? [scmMsg.selectionStart, scmMsg.selectionEnd] : null;
+  const scrolled = box.scrollTop;
   box.textContent = '';
   box.append(el('div', 'hp-head', 'Source control'));
   if (!hasFolder || atHome) { box.append(el('div', 'scm-note', 'Open a project to see its changes.')); return; }
@@ -59,11 +61,14 @@ function drawScm() {
   if (git.ahead || git.behind) where.append(el('span', 'scm-sync', `${git.ahead ? `↑${git.ahead}` : ''}${git.ahead && git.behind ? ' ' : ''}${git.behind ? `↓${git.behind}` : ''}`));
   box.append(where);
   if (!git.files.length) { box.append(el('div', 'scm-note', 'Nothing has changed since the last commit.')); return; }
-  const msg = el('textarea', 'scm-msg');
-  msg.placeholder = 'Message (what changed)';
-  msg.rows = 2;
-  msg.spellcheck = true;
-  msg.value = typed;
+  if (!scmMsg) {
+    scmMsg = el('textarea', 'scm-msg');
+    scmMsg.placeholder = 'Message (what changed)';
+    scmMsg.rows = 2;
+    scmMsg.spellcheck = true;
+    scmMsg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); if (scmMsg.commit) scmMsg.commit(); } });
+  }
+  const msg = scmMsg;
   const go = el('button', 'primary scm-commit', gitBusy ? 'Committing…' : `Commit ${git.files.length} file${git.files.length === 1 ? '' : 's'}`);
   go.disabled = gitBusy;
   go.title = 'Commit every change listed below (Ctrl+Enter)';
@@ -76,12 +81,16 @@ function drawScm() {
     let r;
     try { r = await api.gitCommit(msg.value); } catch (e) { r = { ok: false, message: cleanError(e) }; }
     gitBusy = false;
-    if (r.ok) { const t = $('scm').querySelector('textarea'); if (t) t.value = ''; notice(`Committed: ${r.message}`); } else notice(r.message, 'error');
+    if (r.ok) {
+      msg.value = '';
+      notice(`Committed: ${r.message}`);
+      if (review && review.git) closeReview(true); // what it compared against has just moved
+    } else notice(r.message, 'error');
     await (typeof refreshGit === 'function' ? refreshGit() : scmChanged());
     drawScm();
   };
   go.onclick = commit;
-  msg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commit(); } });
+  msg.commit = commit;
   box.append(msg, go, el('div', 'scm-count', `Changes · ${git.files.length}`));
   const list = el('div', 'scm-list');
   for (const f of git.files) {
@@ -96,7 +105,8 @@ function drawScm() {
     list.append(row);
   }
   box.append(list);
-  if (hadFocus) msg.focus();
+  box.scrollTop = scrolled;
+  if (hadFocus) { msg.focus(); if (sel) { try { msg.setSelectionRange(sel[0], sel[1]); } catch { /* not placed yet */ } } }
 }
 // Show a file against the last commit, in the same view used for reviewing the assistant's changes.
 async function openGitDiff(f) {
@@ -191,16 +201,26 @@ function drawProblems() {
     box.append(row);
   }
 }
-async function showProblems() {
-  if ($('terminal-panel').hidden) await toggleTerminal(true);
+function showProblems() {
+  const panel = $('terminal-panel');
+  if (panel.hidden) { panel.hidden = false; $('term-resizer').hidden = false; $('term-toggle').classList.add('on'); }
   switchTermTab('problems');
 }
 
 // ---------- what the assistant changed, summed up in the chat ----------
 
+const turnFiles = new Set(); // files the assistant changed during the request in progress
+function noteTurnEvent(e) {
+  if (!e || replaying) return;
+  if (e.type === 'file_written' && e.path) turnFiles.add(normPath(e.path));
+  else if (e.type === 'tool' && e.phase === 'end' && e.ok !== false && /^(edit_file|write_file)$/.test(e.name) && e.args && e.args.path) turnFiles.add(normPath(e.args.path));
+  else if (e.type === 'stopped' || e.type === 'error') turnFiles.clear();
+}
 async function editSummary(given) {
   let files = [];
-  try { files = given || await api.changesStats(); } catch { return; }
+  const mine = new Set(turnFiles);
+  turnFiles.clear();
+  try { files = given || (await api.changesStats()).filter((f) => mine.has(f.path)); } catch { return; }
   if (!files.length) return;
   const added = files.reduce((n, f) => n + f.added, 0);
   const removed = files.reduce((n, f) => n + f.removed, 0);
@@ -208,16 +228,22 @@ async function editSummary(given) {
   const head = el('div', 'edits-head');
   const undo = el('button', 'ghost', 'Undo');
   const view = el('button', 'ghost link', 'View changes');
-  undo.title = 'Put every one of these files back the way it was';
+  undo.title = files.length === 1 ? 'Put this file back the way it was' : `Put all ${files.length} of these files back the way they were`;
   const stale = () => { box.classList.add('stale'); undo.disabled = true; view.disabled = true; };
-  undo.onclick = async () => { await undoChange(null); if (!pendingChanges.length) stale(); };
+  const left = () => files.filter((f) => pendingChanges.some((c) => c.path === f.path));
+  undo.onclick = async () => {
+    // Only the files listed here, and only those still waiting to be kept or undone.
+    for (const f of left()) await undoChange(f.path);
+    if (!left().length) stale();
+  };
   view.onclick = () => { const first = files.find((f) => pendingChanges.some((c) => c.path === f.path)); if (first) openReview(first.path); else stale(); };
   head.append(el('span', 'edits-title', `Edited ${files.length} file${files.length === 1 ? '' : 's'}`), el('span', 'plus', `+${added}`), el('span', 'minus', `−${removed}`), el('span', 'spacer'), undo, view);
   box.append(head);
   const show = files.slice(0, 6);
   for (const f of show) {
     const row = el('button', 'edits-row');
-    row.append(el('span', 'edits-path', f.path), el('span', 'plus', `+${f.added}`), el('span', 'minus', `−${f.removed}`));
+    const shown = el('span', 'edits-path'); shown.append(el('bdi', null, f.path));
+    row.append(shown, el('span', 'plus', `+${f.added}`), el('span', 'minus', `−${f.removed}`));
     row.title = `See what changed in ${f.path}`;
     row.onclick = () => { if (pendingChanges.some((c) => c.path === f.path)) openReview(f.path); else openFile(f.path).catch(() => {}); };
     box.append(row);
@@ -227,13 +253,40 @@ async function editSummary(given) {
   scrollDown();
 }
 
+// ---------- on a Mac the shortcuts are Cmd, not Ctrl ----------
+// The shortcuts already work with Cmd; this makes every label and tooltip say so. It runs over
+// the window's own controls only, never over the editor, terminal, chat or anything typed.
+const MAC_SKIP = '#editor, #diff, #editor2, #terminal, #terminal-agent, #messages, #problems, #preview, .monaco-editor, textarea, input, pre, code';
+const macKeyText = (s) => s.replace(/\bCtrl\+Shift\+/g, '⇧⌘').replace(/\bCtrl\+/g, '⌘').replace(/\bCtrl (?=\S)/g, '⌘ ').replace(/^Ctrl$/, '⌘').replace(/^Shift$/, '⇧');
+function macKeys(rootNode) {
+  const walk = document.createTreeWalker(rootNode, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (/Ctrl|^Shift$/.test(n.nodeValue) && !(n.parentElement && n.parentElement.closest(MAC_SKIP)) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT) });
+  const hits = [];
+  while (walk.nextNode()) hits.push(walk.currentNode);
+  for (const n of hits) { const next = macKeyText(n.nodeValue); if (next !== n.nodeValue) n.nodeValue = next; }
+  const scope = rootNode.nodeType === 1 ? rootNode : document.body;
+  for (const elx of [scope, ...scope.querySelectorAll('[title*="Ctrl"]')]) {
+    if (!elx.getAttribute || elx.closest(MAC_SKIP)) continue;
+    const t = elx.getAttribute('title');
+    if (t && t.includes('Ctrl')) elx.setAttribute('title', macKeyText(t));
+  }
+}
+function initMacKeys() {
+  if (api.platform !== 'darwin') return;
+  macKeys(document.body);
+  let queued = false;
+  new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; macKeys(document.body); }); })
+    .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['title'] });
+}
+
 // ---------- wiring ----------
 
 function initFamiliar() {
   initRail();
+  initMacKeys();
   $('status-branch').onclick = () => showSide('scm');
   $('status-problems').onclick = () => showProblems();
   $('term-tab-problems').onclick = () => switchTermTab('problems');
+  api.onAgentEvent(noteTurnEvent);
   monaco.editor.onDidChangeMarkers(() => { clearTimeout(problemTimer); problemTimer = setTimeout(drawProblems, 250); });
   drawProblems();
   familiarTabs();

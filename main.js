@@ -492,6 +492,8 @@ function settleApprovals(value) {
   briefWaits.clear();
 }
 
+// Windows and macOS do not tell names apart by case, and other editors write drive letters in lower case.
+const samePath = (a, b) => { const x = path.resolve(String(a)); const y = path.resolve(String(b)); return process.platform === 'linux' ? x === y : x.toLowerCase() === y.toLowerCase(); };
 function setRoot(root) {
   saveSessionNow();
   agent?.stop();
@@ -502,9 +504,30 @@ function setRoot(root) {
   agent = new Agent(ws, { emit: sendAgentEvent, approve: requestApproval, reviewBrief: requestBriefReview });
   session = loadSession(ws.root);
   agent.loadState(activeChat().agent);
-  const recents = [ws.root, ...(loadState().recents || []).filter((p) => p !== ws.root)].slice(0, 8);
+  const recents = [ws.root, ...(loadState().recents || []).filter((p) => !samePath(p, ws.root))].slice(0, 8);
   saveState({ root: ws.root, recents });
   watchProject();
+}
+
+// On macOS and Linux an app started from the Dock or menu gets a bare PATH, without what the person's
+// shell adds (Homebrew, nvm, pyenv...). Ask their shell once, as an interactive login shell, what
+// its PATH is, and use that for everything TGTHR starts: commands, checks, git, and the agents.
+function usePersonsPath() {
+  if (process.platform === 'win32') return;
+  const shell = /\/(bash|zsh)$/.test(process.env.SHELL || '') ? process.env.SHELL : '';
+  if (!shell) return;
+  try {
+    const { execFile } = require('child_process');
+    const mark = '__TGTHR_PATH__';
+    const child = execFile(shell, ['-ilc', `printf '%s' "${mark}$PATH${mark}"`], { timeout: 6000, env: { ...process.env, TERM: 'dumb' }, windowsHide: true }, (err, stdout) => {
+      const m = new RegExp(`${mark}([^\\n]*?)${mark}`).exec(String(stdout || ''));
+      if (!m || !m[1] || !m[1].includes('/')) return; // keep what we have
+      const have = new Set(String(process.env.PATH || '').split(':').filter(Boolean));
+      const merged = [...m[1].split(':').filter(Boolean), ...have].filter((p, i, all) => all.indexOf(p) === i);
+      process.env.PATH = merged.join(':');
+    });
+    child.stdin?.end(); // an interactive shell must not sit waiting for typing
+  } catch { /* the bare PATH still works for most things */ }
 }
 
 // ----- noticing changes made outside TGTHR -----
@@ -515,20 +538,35 @@ function setRoot(root) {
 let projectWatch = null;
 let watchTimer = null;
 let watchGitOnly = true;
-function watchProject() {
+let watchFirst = 0;   // when the burst now being collected began
+let watchChecked = 0; // when the folder was last confirmed to still exist
+const WATCH_IGNORE = /(^|\/)(node_modules|\.next|\.nuxt|\.turbo|\.cache|__pycache__|\.venv|\.pytest_cache|\.gradle)\//;
+function stopWatching() {
   try { projectWatch?.close(); } catch { /* already closed */ }
   projectWatch = null;
   clearTimeout(watchTimer);
+  watchFirst = 0;
+}
+function watchProject() {
+  stopWatching();
   if (!ws || process.platform === 'linux') return;
+  const watched = ws.root;
   try {
-    projectWatch = fs.watch(ws.root, { recursive: true }, (_kind, file) => {
+    projectWatch = fs.watch(watched, { recursive: true }, (_kind, file) => {
+      // When the folder itself is deleted, Windows reports it endlessly under a "\\?\" name: stop listening.
+      if (String(file || '').startsWith('\\\\?\\')) return stopWatching();
+      if (Date.now() - watchChecked > 2000) { watchChecked = Date.now(); if (!fs.existsSync(watched)) return stopWatching(); }
       const f = String(file || '').replace(/\\/g, '/');
-      if (/(^|\/)node_modules\//.test(f)) return;
+      if (WATCH_IGNORE.test(`${f}/`)) return; // dependencies and build output change constantly and are not shown as edits
       const inGit = /(^|\/)\.git\//.test(f) || f === '.git';
       if (inGit && !/(^|\/)\.git\/(HEAD|index|refs\/)/.test(f)) return; // git's own housekeeping
       if (!inGit) watchGitOnly = false;
+      // Wait for a quiet half second, but never more than two seconds while changes keep coming.
+      const now = Date.now();
+      if (!watchFirst) watchFirst = now;
       clearTimeout(watchTimer);
-      watchTimer = setTimeout(() => { const gitOnly = watchGitOnly; watchGitOnly = true; toWindow('fs:changed', { gitOnly }); }, 500);
+      const fire = () => { const gitOnly = watchGitOnly; watchGitOnly = true; watchFirst = 0; toWindow('fs:changed', { gitOnly }); };
+      watchTimer = setTimeout(fire, Math.max(0, Math.min(500, 2000 - (now - watchFirst))));
     });
     projectWatch.on('error', () => { try { projectWatch.close(); } catch { /* gone */ } projectWatch = null; });
   } catch { projectWatch = null; /* a drive that cannot be watched: refresh on focus still works */ }
@@ -558,7 +596,19 @@ function defaultProjectDir() {
   if (defaultDirCache) return defaultDirCache;
   const choices = [];
   // Documents can be missing or point at a disconnected network folder; asking for it can throw.
-  if (!process.env.SPARK_USER_DATA) { try { const docs = app.getPath('documents'); const old = path.join(docs, 'Spark Projects'); const now = path.join(docs, 'TGTHR Projects'); choices.push(fs.existsSync(old) && !fs.existsSync(now) ? old : now); } catch { /* fall through to TGTHR's own folder */ } }
+  if (!process.env.SPARK_USER_DATA) { try {
+      const st = loadState();
+      const known = [st.root, ...(st.recents || [])].filter((p) => typeof p === 'string' && /[\\/](Spark|TGTHR) Projects$/.test(p));
+      if (process.platform === 'darwin') {
+        // Someone already working in the folder under Documents keeps it; everyone else gets one beside their other folders.
+        choices.push(known[0] || path.join(os.homedir(), 'TGTHR Projects'));
+      } else {
+        const docs = app.getPath('documents');
+        const old = path.join(docs, 'Spark Projects');
+        const now = path.join(docs, 'TGTHR Projects');
+        choices.push(fs.existsSync(old) && !fs.existsSync(now) ? old : now);
+      }
+    } catch { /* fall through to TGTHR's own folder */ } }
   choices.push(userDir('Projects'));
   for (const dir of choices) {
     try { fs.mkdirSync(dir, { recursive: true }); defaultDirCache = dir; return dir; } catch { /* try the next place */ }
@@ -765,9 +815,8 @@ function registerIpc() {
   ipcMain.handle('acp:remove', (_e, id) => { acp.removeAgent(String(id)); return acp.listAgents(); });
   // Checks and sign-ins run in a scratch folder, never in the user's project.
   ipcMain.handle('acp:choose', async (_e, id, kind, value) => {
-    const o = await acp.chooseOption(String(id), String(kind), String(value), agentScratch(), app.getVersion());
-    saveState({ agentPrefs: acp.getPrefs() });
-    return o;
+    try { return await acp.chooseOption(String(id), String(kind), String(value), agentScratch(), app.getVersion()); }
+    finally { saveState({ agentPrefs: acp.getPrefs() }); }
   });
   ipcMain.handle('acp:status', (_e, id) => acp.accountStatus(String(id), agentScratch(), app.getVersion()));
   ipcMain.handle('acp:signOut', async (_e, id) => { await acp.signOut(String(id), agentScratch(), app.getVersion()); acp.disposeAll(); return acp.accountStatus(String(id), agentScratch(), app.getVersion()); });
@@ -808,7 +857,7 @@ function registerIpc() {
     const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
     const r = await dialog.showSaveDialog(win, {
       title: 'Export chat log',
-      defaultPath: path.join(app.getPath('documents'), 'spark-chat-' + stamp + '.md'),
+      defaultPath: path.join(app.getPath('documents'), 'tgthr-chat-' + stamp + '.md'),
       filters: [{ name: 'Markdown', extensions: ['md'] }],
     });
     if (r.canceled || !r.filePath) return null;
@@ -1022,18 +1071,20 @@ function registerIpc() {
 
   ipcMain.handle('projects:list', () => {
     const p = loadState().projects || {};
-    return { list: (p.list || []).filter((x) => x && fs.existsSync(x.path) && !(ws && ws.root === x.path)), scanning: !!projectScan, canFindMore: process.platform === 'darwin' && !p.deep, home: os.homedir() };
+    // An entry not yet looked at (macOS: under a folder the system asks about) is listed as it is, without touching the disk.
+    return { list: (p.list || []).filter((x) => x && (x.unchecked || fs.existsSync(x.path)) && !(ws && samePath(ws.root, x.path))), scanning: !!projectScan, canFindMore: process.platform === 'darwin' && !p.deep, home: os.homedir() };
   });
   ipcMain.handle('projects:find', async () => { if (projectScan) await projectScan; await refreshProjects(true); return true; });
   ipcMain.handle('projects:create', (_e, name) => {
     const clean = String(name || '').trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '').replace(/[. ]+$/, '').slice(0, 80);
     if (!clean) throw new Error('Give the project a name.');
     const dir = path.join(defaultProjectDir(), clean);
-    if (fs.existsSync(dir)) throw new Error('There is already a project with that name.');
+    // A folder left empty by an earlier attempt can be used; anything with content is someone's project.
+    if (fs.existsSync(dir) && (!fs.statSync(dir).isDirectory() || fs.readdirSync(dir).length)) throw new Error('There is already a project with that name.');
     fs.mkdirSync(dir, { recursive: true });
     return dir;
   });
-  ipcMain.handle('folder:recent', () => (loadState().recents || []).filter((p) => fs.existsSync(p)).map((p) => ({ path: p, name: path.basename(p), open: !!ws && ws.root === p })));
+  ipcMain.handle('folder:recent', () => (loadState().recents || []).filter((p) => fs.existsSync(p) && path.resolve(p) !== path.resolve(defaultProjectDir()) && !/^(Spark|TGTHR) Projects$/.test(path.basename(p))).map((p) => ({ path: p, name: path.basename(p), open: !!ws && ws.root === p })));
   ipcMain.handle('folder:openPath', (_e, p) => {
     if (typeof p === 'string' && fs.existsSync(p) && fs.statSync(p).isDirectory()) setRoot(p);
     refreshProjects(); // keeps the list and its dates current
@@ -1043,7 +1094,7 @@ function registerIpc() {
   ipcMain.handle('git:status', async () => (ws ? Object.fromEntries((await git.info(ws.root)).files.map((f) => [f.path, f.state])) : {}));
   const noRepo = { repo: false, branch: '', ahead: 0, behind: 0, files: [] };
   ipcMain.handle('git:info', () => (ws && path.resolve(ws.root) !== path.resolve(defaultProjectDir()) ? git.info(ws.root) : noRepo));
-  ipcMain.handle('git:original', (_e, rel) => { if (!ws) return null; return git.original(ws.root, ws.rel(ws.abs(String(rel)))); });
+  ipcMain.handle('git:original', (_e, rel) => { if (!ws || !String(rel || '').trim()) return null; return git.original(ws.root, ws.rel(ws.abs(String(rel)))); });
   ipcMain.handle('git:commit', (_e, message) => (ws ? git.commit(ws.root, message) : { ok: false, message: 'No project is open.' }));
   ipcMain.handle('servers:download', () => { servers.downloadMissing(); });
   ipcMain.handle('servers:cancel', () => { servers.cancelDownload(); });
@@ -1249,6 +1300,7 @@ if (!app.requestSingleInstanceLock()) {
     acp.removeRetired();
     try { if (!acp.missingAgents().length || fs.existsSync(acp.launcherDir())) acp.writeLaunchers(); } catch { /* rewritten on the next install */ } // keep the launchers pointing at this copy of TGTHR
     registerIpc();
+    usePersonsPath();
     if (getSettings().setupDone) startMain(); else createSetupWindow();
     sensors = new Sensors((snapshot) => toWindow('sensors', snapshot));
     sensors.start();

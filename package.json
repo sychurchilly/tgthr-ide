@@ -1,6 +1,6 @@
 {
   "name": "spark-ide",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "license": "MIT",
   "description": "A minimal code editor with an AI assistant that runs on your own computer or with a cloud model",
   "main": "main.js",
@@ -114,7 +114,8 @@
       ],
       "category": "Development",
       "icon": "assets/icon.png",
-      "artifactName": "TGTHR-${version}-linux-${arch}.${ext}"
+      "artifactName": "TGTHR-${version}-linux-${arch}.${ext}",
+      "executableName": "tgthr"
     },
     "appx": {
       "applicationId": "TGTHR",

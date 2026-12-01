@@ -24,23 +24,24 @@ function parseHead(line) {
 // The project's place inside its repository ("apps/site/"), or '' when the project is the repository.
 async function prefixOf(root) {
   const r = await run(root, ['rev-parse', '--show-prefix']);
-  return r.ok ? r.out.trim() : '';
+  return r.ok ? r.out.replace(/\r?\n$/, '') : '';
 }
 
 async function info(root) {
   // Only this project's files: git reports paths from the top of the repository, the editor from the project.
-  const r = await run(root, ['status', '--porcelain=v1', '-b', '-uall', '--', '.']);
+  // -z gives every name exactly as it is on disk (no quoting or escaping), one record per name.
+  const r = await run(root, ['status', '--porcelain=v1', '-z', '-b', '-uall', '--', '.']);
   if (!r.ok) return { repo: false, branch: '', ahead: 0, behind: 0, files: [] };
   const prefix = await prefixOf(root);
-  const lines = r.out.split('\n').filter(Boolean);
-  const head = parseHead(lines[0] && lines[0].startsWith('## ') ? lines.shift() : '');
+  const records = r.out.split('\0').filter(Boolean);
+  const head = parseHead(records[0] && records[0].startsWith('## ') ? records.shift() : '');
   const files = [];
-  for (const line of lines) {
+  for (let i = 0; i < records.length; i++) {
+    const line = records[i];
     if (line.length < 4) continue;
     const code = line.slice(0, 2);
-    let file = line.slice(3).trim();
-    if (file.includes(' -> ')) file = file.split(' -> ')[1];
-    file = file.replace(/^"|"$/g, '');
+    let file = line.slice(3);
+    if (/[RC]/.test(code)) i++; // a rename or copy is followed by a record holding the old name
     if (prefix) { if (!file.startsWith(prefix)) continue; file = file.slice(prefix.length); }
     files.push({ path: file, state: code.includes('?') || code.includes('A') ? 'A' : code.includes('D') ? 'D' : 'M' });
   }
@@ -49,6 +50,7 @@ async function info(root) {
 
 // The file as it was at the last commit, or null if it was not in that commit.
 async function original(root, rel) {
+  if (!String(rel || '').trim()) return null;
   const r = await run(root, ['show', `HEAD:./${String(rel).replace(/\\/g, '/')}`]);
   return r.ok ? r.out : null;
 }

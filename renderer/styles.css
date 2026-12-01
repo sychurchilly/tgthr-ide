@@ -1073,3 +1073,4 @@ button.crumb:hover { color: var(--text); }
 /* the logo: a T in two pieces */
 .brand-mark { width: 13px; height: 13px; border-radius: 0; background: none; transform: none; flex: none; }
 body.theme-light .brand-mark rect:last-child { fill: #1b1d22; }
+body.no-sidebar #rail-scm.on { color: var(--faint); box-shadow: none; }

@@ -1163,7 +1163,7 @@ function syncModeUi() {
 
 function initMore2() {
   syncModeUi();
-  $('term-tab-shell').onclick = () => { switchTermTab('shell'); term?.focus(); };
+  $('term-tab-shell').onclick = async () => { switchTermTab('shell'); await toggleTerminal(true); term?.focus(); }; // starts the shell if Problems opened the panel
   $('term-tab-agent').onclick = async () => { await ensureAgentTerm(); switchTermTab('agent'); };
   api.onSensors(showSensors);
   api.sensorsGet().then(showSensors).catch(() => {});

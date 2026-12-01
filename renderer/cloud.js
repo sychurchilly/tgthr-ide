@@ -152,6 +152,8 @@ async function linkAgent(a) {
     if (linking === a.id) return false;
     // Choosing another plan while one is still waiting on its sign-in page (a tab that was closed,
     // a wrong click) means "not that one": drop the first and carry on with this one.
+    const first = agents.find((x) => x.id === linking);
+    if (accountState[linking] && accountState[linking].installing) { notice(`${first ? first.name : 'The other plan'} is still being set up. Try again when it has finished.`); return false; }
     cancelLinking();
     for (let i = 0; i < 60 && linking; i++) await new Promise((r) => setTimeout(r, 100));
     if (linking) { notice('The other sign-in is still closing. Try again in a moment.'); return false; }
@@ -201,7 +203,7 @@ function cancelLinking() {
 let agentsChecked = false;
 async function checkAgents(force = false) {
   if (agentsChecked && !force) return;
-  agentsChecked = true;
+  agentsChecked = agents.every((a) => a.installed);
   await refreshAgents();
   for (const a of agents) {
     if (!a.installed || (accountState[a.id] && (accountState[a.id].checking || accountState[a.id].working))) continue;
@@ -302,7 +304,11 @@ async function useAgent(a) {
   const st = accountState[a.id] || {};
   if (!a.installed || st.signedIn !== true) {
     // Not known to be signed in: find out, and sign in if needed. The model button says what is happening.
-    if (a.installed && st.signedIn === undefined && !st.checking) {
+    if (a.installed && st.checking) {
+      // A check is already under way (a second click): wait for its answer instead of opening a sign-in page.
+      for (let i = 0; i < 300 && accountState[a.id] && accountState[a.id].checking; i++) await new Promise((r) => setTimeout(r, 100));
+    } else if (a.installed && linking !== a.id && !st.working) {
+      // Look again: the earlier answer may be stale (signed in since, or the first look timed out).
       accountState[a.id] = { checking: true };
       showAccounts();
       try { accountState[a.id] = await api.acpStatus(a.id); } catch (e) { accountState[a.id] = { signedIn: false, problem: cleanError(e) }; }
@@ -1016,4 +1022,17 @@ async function initCloud() {
 
 Object.assign(window.__ui, {
   showWizard, closeWizard, syncMode, effectiveMode, getCloud: () => cloudInfo, setChatMode: (m) => { chatMode = m; if (String(m).startsWith('agent:')) rememberAgentMode(m); syncMode(); }, checkAgents,
+});
+
+// Coming back to the window, for example from the browser after signing in: look again at any plan
+// that seemed signed out, so the menu and the model button are right without another click.
+let lastPlanRecheck = 0;
+window.addEventListener('focus', () => {
+  if (typeof linking === 'undefined' || linking || Date.now() - lastPlanRecheck < 15000) return;
+  const stale = agents.filter((a) => a.installed && (!accountState[a.id] || accountState[a.id].signedIn === false));
+  if (!stale.length) return;
+  lastPlanRecheck = Date.now();
+  agentsChecked = false;
+  for (const a of stale) delete accountState[a.id];
+  checkAgents(true).catch(() => {});
 });

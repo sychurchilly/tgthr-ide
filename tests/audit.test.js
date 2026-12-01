@@ -59,6 +59,26 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     delete process.env.MOCK_FILE;
   }
 
+  // 2b. A command run by a plan's agent is shown like any other: named in the chat and typed into Output.
+  {
+    const dir = tmp('cmd');
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'first line\n');
+    const { agent, events } = newAgent(dir);
+    acp.disposeAll();
+    process.env.MOCK_COMMAND = 'npm test';
+    await agent.sendExternal({ text: 'x', checkpointId: 1 }, acp.getAgent('kimi', dir, 't'));
+    delete process.env.MOCK_COMMAND;
+    const tool = events.find((e) => e.type === 'tool' && e.name === 'run_command' && e.phase === 'start');
+    check('plan command: the chat names the command, not just "Terminal"', !!tool && tool.args.command === 'npm test', tool ? JSON.stringify(tool.args) : 'no tool event');
+    const cmds = events.filter((e) => e.type === 'cmd');
+    const start = cmds.find((e) => e.phase === 'start');
+    const out = cmds.filter((e) => e.phase === 'data').map((e) => e.text).join('');
+    const end = cmds.find((e) => e.phase === 'end');
+    check('plan command: typed into the Output panel with what it printed', !!start && start.command === 'npm test' && out === '2 passed\n' && !!end && end.code === 0, JSON.stringify(cmds).slice(0, 200));
+    check('plan command: start, output, end arrive in that order', cmds.map((e) => e.phase).join(',') === 'start,data,end', cmds.map((e) => e.phase).join(','));
+    acp.disposeAll();
+  }
+
   // 3. Stop pressed while the agent is still starting: the request never runs.
   {
     const dir = tmp('stop');
@@ -173,6 +193,36 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
     check('rename then Undo: the renamed file is restored, no stray copy', fs.readFileSync(path.join(dir, 'b.txt'), 'utf8') === 'one\n' && !fs.existsSync(path.join(dir, 'a.txt')));
   }
 
+  // 18. Fixes from the second audit.
+  {
+    const { moveOldData } = require(path.join(root, 'migrate.js'));
+    // Another program's folder that happens to be called Spark is left alone.
+    const base = tmp('foreign');
+    fs.mkdirSync(path.join(base, 'Spark', 'user'), { recursive: true });
+    fs.writeFileSync(path.join(base, 'Spark', 'user', 'profile.xml'), '<x/>');
+    moveOldData(path.join(base, 'TGTHR'));
+    check('rename: a folder called Spark that is not ours is not touched', fs.existsSync(path.join(base, 'Spark', 'user', 'profile.xml')) && !fs.existsSync(path.join(base, 'TGTHR')));
+    // The agents already fetched into the new folder: the old copy is cleared, the rest moves, the old folder goes.
+    const b2 = tmp('agentsdup');
+    fs.mkdirSync(path.join(b2, 'Spark', 'agents', 'claude'), { recursive: true });
+    fs.mkdirSync(path.join(b2, 'Spark', 'sessions'), { recursive: true });
+    fs.writeFileSync(path.join(b2, 'Spark', 'state.json'), '{}');
+    fs.mkdirSync(path.join(b2, 'TGTHR', 'agents'), { recursive: true });
+    moveOldData(path.join(b2, 'TGTHR'));
+    check('rename: nothing is left behind in the old folder', !fs.existsSync(path.join(b2, 'Spark')) && fs.existsSync(path.join(b2, 'TGTHR', 'sessions')) && fs.existsSync(path.join(b2, 'TGTHR', 'state.json')));
+
+    // A stray project file in Downloads does not turn Downloads into a project or hide what is inside it.
+    const { scan } = require(path.join(root, 'projects.js'));
+    const home = tmp('home2');
+    const mk = (rel, files) => { const d = path.join(home, rel); fs.mkdirSync(d, { recursive: true }); for (const f of files) fs.writeFileSync(path.join(d, f), '{}'); };
+    mk('Downloads', ['requirements.txt']);
+    mk('Downloads/realproj', ['package.json']);
+    mk('code/api/public', ['package.json']);   // a folder called "public" deeper down is not a system folder
+    mk('Public/shared', ['package.json']);     // the one in the home folder is
+    const names = (await scan({ home, deep: true })).map((p) => p.name).sort().join(',');
+    check('project scan: stray files and common folder names do not hide or invent projects', names === 'public,realproj', names);
+  }
+
   // 17. A copy installed under the earlier name keeps its settings.
   {
     const { moveOldData } = require(path.join(root, 'migrate.js'));
@@ -250,6 +300,11 @@ const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `spark-${name}-`));
       fs.writeFileSync(path.join(repo, 'apps', 'site', 'page.txt'), 'x\n');
       const inner = await git.info(path.join(repo, 'apps', 'site'));
       check('git: a project inside a bigger repository lists only its own files', inner.files.length === 1 && inner.files[0].path === 'page.txt', JSON.stringify(inner.files));
+      // Names outside plain English letters, names with spaces, and a renamed file.
+      fs.writeFileSync(path.join(repo, 'caf\u00e9 \u65e5\u672c.txt'), 'x\n');
+      fs.writeFileSync(path.join(repo, 'my notes.txt'), 'x\n');
+      const odd = (await git.info(repo)).files.map((f) => f.path);
+      check('git: names with accents, other scripts and spaces come through as they are', odd.includes('caf\u00e9 \u65e5\u672c.txt') && odd.includes('my notes.txt'), JSON.stringify(odd));
       const c = await git.commit(repo, 'second');
       check('git: commit records everything', c.ok && (await git.info(repo)).files.length === 0, c.message);
     }

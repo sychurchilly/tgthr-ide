@@ -58,10 +58,24 @@ function uiAsk({ title, placeholder = '', ok = 'OK', cancel = 'Cancel' }) {
     actions.append(no, yes);
     box.append(make('div', 'dlg-title', title), input, actions);
     back.append(box);
-    const done = (value) => { window.removeEventListener('keydown', onKey, true); back.remove(); resolve(value); };
+    const lastFocus = document.activeElement;
+    const done = (value) => {
+      window.removeEventListener('keydown', onKey, true);
+      back.remove();
+      if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch { /* it has gone */ } }
+      resolve(value);
+    };
     const onKey = (e) => {
+      if (e.isComposing) return; // Enter is choosing a character, not answering
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
-      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(input.value.trim() || null); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(document.activeElement === no ? null : (input.value.trim() || null)); }
+      else if (e.key === 'Tab') {
+        // Keep the keyboard inside the dialog.
+        e.preventDefault();
+        const order = [input, no, yes];
+        const at = order.indexOf(document.activeElement);
+        order[(at + (e.shiftKey ? order.length - 1 : 1)) % order.length].focus();
+      }
     };
     window.addEventListener('keydown', onKey, true);
     no.onclick = () => done(null);

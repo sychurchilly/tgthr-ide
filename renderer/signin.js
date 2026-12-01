@@ -27,13 +27,16 @@ function signInQuietly(agent, onUpdate = () => {}) {
       api.signinStop().catch(() => {});
       resolve({ ok, problem });
     };
-    let checking = false;
-    const check = async () => {
-      if (checking || over) return false; // never stack checks: each one starts the agent
-      checking = true;
-      try { const st = await api.acpStatus(agent.id); if (st && st.signedIn) { finish(true); return true; } } catch { /* try again on the next round */ }
-      finally { checking = false; }
-      return false;
+    let inFlight = null;
+    // Never stack checks (each one starts the agent): a second caller gets the answer of the one under way.
+    const check = () => {
+      if (over) return Promise.resolve(false);
+      if (inFlight) return inFlight;
+      inFlight = (async () => {
+        try { const st = await api.acpStatus(agent.id); if (st && st.signedIn) { finish(true); return true; } } catch { /* try again on the next round */ }
+        return false;
+      })().finally(() => { inFlight = null; });
+      return inFlight;
     };
     signinSink = (e) => {
       if (over) return;
@@ -43,7 +46,8 @@ function signInQuietly(agent, onUpdate = () => {}) {
         if (m && m[m.length - 1] !== url) { url = m[m.length - 1]; onUpdate({ text: `Finish signing in on ${agent.maker}'s page in your browser…`, url }); }
       } else if (e.type === 'exit') {
         // The tool ended: either it finished signing in, or it gave up.
-        check().then((ok) => {
+        // A check that began before the tool finished may have looked too early: ask once more after it.
+        check().then((ok) => (ok || over ? ok : check())).then((ok) => {
           if (ok || over) return;
           const last = seen.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).pop() || '';
           finish(false, last ? `Sign-in did not complete: ${last.slice(0, 160)}` : 'Sign-in did not complete. Try again.');

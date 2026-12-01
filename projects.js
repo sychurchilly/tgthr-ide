@@ -14,7 +14,11 @@ const { fileURLToPath } = require('url');
 // A folder holding one of these is a project.
 const MARKERS = ['.git', 'package.json', 'pyproject.toml', 'Cargo.toml', 'go.mod', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'Gemfile', 'composer.json', 'pubspec.yaml', 'requirements.txt', 'CMakeLists.txt', 'deno.json', 'Package.swift'];
 const MARKER_ENDS = ['.sln', '.csproj', '.xcodeproj'];
-// Never looked into: system folders, caches, and folders that hold other programs' files.
+// Never looked into at any depth: dependencies and environments.
+const SKIP_ALWAYS = new Set(['node_modules', 'site-packages', 'venv', '__pycache__']);
+// Well-known folders that hold projects but are never one themselves, even if a stray project file sits in them.
+const CONTAINERS = new Set(['documents', 'desktop', 'downloads', 'onedrive', 'dropbox', 'projects', 'code', 'repos', 'source', 'src', 'dev', 'work', 'sites', 'github', 'git']);
+// Not looked into when found directly in the home folder: system folders, caches, other programs' files.
 const SKIP = new Set(['node_modules', 'appdata', 'application data', 'library', 'applications', 'program files', 'windows', 'onedrivetemp', 'venv', 'env', 'site-packages', 'vendor', 'dist', 'build', 'target', 'out', 'bin', 'obj', 'pkg', 'go', 'snap', 'miniconda3', 'anaconda3', 'scoop', 'intel', 'perflogs', 'recovery', '$recycle.bin', 'system volume information', 'my music', 'my pictures', 'my videos', 'music', 'pictures', 'movies', 'videos', 'public', 'saved games', 'searches', 'links', 'contacts', 'favorites', '3d objects', 'local settings', 'cookies', 'nethood', 'printhood', 'recent', 'sendto', 'start menu', 'templates', 'trash']);
 // macOS asks the person before a program may read these, so they are only searched when asked to.
 const MAC_ASKS = new Set(['documents', 'desktop', 'downloads']);
@@ -75,12 +79,16 @@ async function walk(home, { deep, exclude }) {
     if (seen++ > MAX_FOLDERS || Date.now() > until || found.length >= MAX_PROJECTS) return;
     let entries;
     try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
-    if (depth > 0 && await isProject(dir, entries.map((e) => e.name))) { found.push(dir); return; } // do not look for projects inside a project
+    const container = depth === 1 && CONTAINERS.has(path.basename(dir).toLowerCase());
+    if (depth > 0 && !container && await isProject(dir, entries.map((e) => e.name))) { found.push(dir); return; } // do not look for projects inside a project
     if (depth >= MAX_DEPTH) return;
     for (const e of entries) {
-      if (!e.isDirectory() || e.isSymbolicLink()) continue;
       const low = e.name.toLowerCase();
-      if (low.startsWith('.') || low.startsWith('$') || SKIP.has(low)) continue;
+      if (low.startsWith('.') || low.startsWith('$') || SKIP_ALWAYS.has(low) || (depth === 0 && SKIP.has(low))) continue;
+      let isDir = e.isDirectory() && !e.isSymbolicLink();
+      // A cloud-synced folder (OneDrive) is reported as a link on Windows although it is an ordinary folder.
+      if (!isDir && e.isSymbolicLink() && process.platform === 'win32') { try { isDir = (await fsp.lstat(path.join(dir, e.name))).isDirectory(); } catch { isDir = false; } }
+      if (!isDir) continue;
       if (depth === 0 && process.platform === 'darwin' && !deep && MAC_ASKS.has(low)) continue;
       const next = path.join(dir, e.name);
       if (exclude.some((x) => inside(next, x))) continue;
@@ -128,7 +136,7 @@ async function scan({ home = os.homedir(), deep = false, exclude = [], never = [
   try { editors = fromEditors(home); } catch { editors = []; }
   for (const p of editors) {
     // On a Mac, a folder under Documents, Desktop or Downloads would raise the system's question; leave those for "Find more projects".
-    if (process.platform === 'darwin' && !deep) { const top = path.relative(home, p).split(path.sep)[0].toLowerCase(); if (MAC_ASKS.has(top)) { out.set(p, { path: p, name: path.basename(p), branch: '', changed: 0, source: 'editor' }); continue; } }
+    if (process.platform === 'darwin' && !deep) { const top = path.relative(home, p).split(path.sep)[0].toLowerCase(); if (MAC_ASKS.has(top)) { const key = p.toLowerCase(); if (!out.has(key) && !same(p, home) && !never.some((x) => same(path.resolve(x), p)) && !exclude.some((x) => inside(p, x))) out.set(key, { path: p, name: path.basename(p), branch: '', changed: 0, source: 'editor', unchecked: true }); continue; } }
     await add(p, 'editor');
   }
   let walked = [];

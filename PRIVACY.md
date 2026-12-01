@@ -19,12 +19,14 @@ These are stored in the app's own data folder on your computer and are never upl
 - The list of projects found on your computer (each folder's location, its git branch and when it last changed).
 - API keys you enter, which are kept in your operating system's secure storage.
 - Sign-ins to AI plans. These are created and stored by each provider's own program; TGTHR does not read or copy them.
+- A log of the prompts the app prepared for local models, with the project's name and which files were changed, kept for improving those prompts. It can be opened from Settings.
+- Error logs, used to work out what went wrong if the app fails.
 
 Removing the app's data folder removes all of it.
 
 ## Finding your projects
 
-To list your projects when it opens, TGTHR looks through your home folder for folders that are projects, and reads the recent-folder lists of other code editors if they are installed. It records only the details listed above. This happens on your computer and the results are not sent anywhere. On macOS, the Documents, Desktop and Downloads folders are searched only if you ask.
+To list your projects when it opens, TGTHR looks through your home folder for folders that are projects, and reads the recent-folder lists of other code editors if they are installed. It records only the details listed above. This happens on your computer and the results are not sent anywhere. On macOS, the Documents, Desktop and Downloads folders are searched only if you ask, and the system will ask for your permission before TGTHR can read them.
 
 ## When TGTHR connects to the internet
 

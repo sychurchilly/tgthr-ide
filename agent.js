@@ -1112,14 +1112,19 @@ function runCommand(command, cwd, signal, emit = () => {}) {
     const kill = () => {
       if (!child || !child.pid) return;
       if (process.platform === 'win32') exec('taskkill /pid ' + child.pid + ' /T /F', { windowsHide: true }, () => {});
-      else { try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill(); } } // the shell and everything it started
+      else {
+        // The shell and everything it started; if it ignores the polite request, insist.
+        const pid = child.pid;
+        try { process.kill(-pid, 'SIGTERM'); } catch { child.kill(); }
+        setTimeout(() => { if (!settled) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } } }, 3000).unref();
+      }
     };
     const timer = setTimeout(() => { timedOut = true; kill(); }, 120000);
     try {
       const env = { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' };
       child = process.platform === 'win32'
         ? spawn(command, { cwd, shell: true, windowsHide: true, env })
-        : spawn(process.env.SHELL || '/bin/sh', ['-lc', command], { cwd, detached: true, env });
+        : spawn(/\/(bash|zsh|sh|dash|ksh)$/.test(process.env.SHELL || '') ? process.env.SHELL : '/bin/sh', ['-lc', command], { cwd, detached: true, env }); // other shells (fish, tcsh) do not take these options
     } catch (err) {
       out = String(err.message || err);
       return finish(-1);

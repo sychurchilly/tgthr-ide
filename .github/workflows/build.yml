@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  actions: read   # the signing step reads the build's own details
 
 jobs:
   build:
@@ -76,11 +77,12 @@ jobs:
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'spark-ide' }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'tgthr-ide' }}
           signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
           github-artifact-id: ${{ steps.unsigned-x64.outputs.artifact-id }}
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600
+          download-signed-artifact-timeout-in-seconds: 1800
           output-artifact-directory: signed/x64
 
       - name: Upload the arm64 installer for signing
@@ -98,11 +100,12 @@ jobs:
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'spark-ide' }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'tgthr-ide' }}
           signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
           github-artifact-id: ${{ steps.unsigned-arm64.outputs.artifact-id }}
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600
+          download-signed-artifact-timeout-in-seconds: 1800
           output-artifact-directory: signed/arm64
 
       - name: Use the signed installers
@@ -147,10 +150,33 @@ jobs:
             release/*.AppImage
           if-no-files-found: error
 
-      - name: Publish to the release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+
+  # The release is published once, after every platform has built. Publishing from each build as it
+  # finished meant the "latest" release could, for a while or for good, have no installer for some
+  # computers, and the install commands and the in-app update would find nothing.
+  publish:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
         with:
+          name: TGTHR-win
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: TGTHR-mac
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: TGTHR-linux
+          path: release
+      - name: List what will be published
+        run: ls -la release
+      - uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
           files: |
             release/*.exe
             release/*.dmg

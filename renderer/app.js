@@ -206,9 +206,10 @@ async function toggleTerminal(show) {
   $('term-toggle').classList.toggle('on', want);
   if (!want) { if (activePath && !review) editor.focus(); return; }
   if (!term) initTerminal();
+  if (show === undefined && typeof switchTermTab === 'function' && !$('problems').hidden) switchTermTab('shell');
   fitTerminal();
   if (!termRunning) await startShell();
-  term.focus();
+  if ($('problems').hidden) term.focus();
 }
 
 async function restartTerminal() {
@@ -930,7 +931,11 @@ function handleEvent(e) {
     case 'notice': notice(e.text); break;
     case 'error': finishRun(); notice(e.message, 'error'); break;
     case 'stopped': finishRun(); notice('Stopped.'); break;
-    case 'done': finishRun(); (typeof editSummary === 'function' ? editSummary() : Promise.resolve()).catch(() => {}).then(() => finishedLine(e.ms)); break;
+    case 'done':
+      finishRun();
+      if (replaying || typeof editSummary !== 'function') finishedLine(e.ms);
+      else editSummary().catch(() => {}).then(() => finishedLine(e.ms));
+      break;
     default: break;
   }
 }

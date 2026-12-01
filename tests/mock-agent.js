@@ -51,6 +51,11 @@ async function handle(msg) {
       update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed', content: [{ type: 'diff', path: file, oldText: r.content, newText: next }] });
     } else update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'failed' });
     update(s, { sessionUpdate: 'plan', entries: [{ content: 'Read notes.txt', priority: 'high', status: 'completed' }, { content: 'Add a line', priority: 'medium', status: allowed ? 'completed' : 'pending' }] });
+    if (process.env.MOCK_COMMAND) {
+      update(s, { sessionUpdate: 'tool_call', toolCallId: 't3', title: 'Terminal', kind: 'execute', status: 'pending', rawInput: {} });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't3', status: 'in_progress', rawInput: { command: process.env.MOCK_COMMAND, description: 'Run the tests' } });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 't3', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '```console\n2 passed\n```' } }] });
+    }
     update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Done. Outside read was ${outside}.` } });
     return out({ id: msg.id, result: { stopReason: 'end_turn' } });
   }
